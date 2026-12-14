@@ -73,6 +73,12 @@ func (s *server) createAccessToken(w http.ResponseWriter, r *http.Request) {
 	if !s.notJoined(w, "create access tokens on the head") {
 		return
 	}
+	if req.Scope != "expose" {
+		if err := s.openPool(); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
 	out, err := s.newAccessToken(r.Context(), req.Scope, req.Sandbox, req.TTL)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
