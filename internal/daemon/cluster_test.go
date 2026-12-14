@@ -417,3 +417,69 @@ func TestPoolRouting(t *testing.T) {
 		t.Errorf("head list with the node back = %s", got)
 	}
 }
+
+// TestPlaceKeepsNameOnNode: a create the head forwarded to a node whose
+// answer was lost keeps the name on that node, so a retry goes there too
+// and never creates a second sandbox elsewhere, even once the node stops
+// reporting.
+func TestPlaceKeepsNameOnNode(t *testing.T) {
+	old := tunnelWait
+	tunnelWait = 50 * time.Millisecond
+	t.Cleanup(func() { tunnelWait = old })
+	head, s, d := poolMachine(t, "linux")
+	ctx := context.Background()
+	node, err := s.st.CreateNode(ctx, store.Node{Name: "worker", OS: "linux", Arch: "arm64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, _ := json.Marshal(Report{CPUs: 8, MemoryMB: 65536})
+	if err := s.st.SetNodeReport(ctx, node.ID, report, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	worker := func() member {
+		t.Helper()
+		members, err := s.members(ctx)
+		if err != nil || len(members) != 1 {
+			t.Fatalf("members = %+v, %v", members, err)
+		}
+		return members[0]
+	}
+
+	// The worker has the most memory free, so the head forwards to it. It
+	// has no tunnel open, so the forward fails as a lost answer would.
+	// A name the worker would refuse reserves nothing.
+	post(t, head, `{"name":"Bad Name"}`)
+	if m := worker(); len(m.Sandboxes) != 0 {
+		t.Errorf("worker after a create with an invalid name = %+v, want nothing reserved", m.Report)
+	}
+	const create = `{"name":"web","cpu":2,"mem_mb":1024}`
+	if code, _, body := post(t, head, create); code != http.StatusBadGateway {
+		t.Fatalf("create = %d %s, want 502", code, body)
+	}
+	if m := worker(); states(m.Sandboxes) != "web=creating" || m.CPUs != 6 || m.MemoryMB != 64512 {
+		t.Errorf("worker after the lost create = %+v, want web creating with its resources", m.Report)
+	}
+	// The worker goes quiet, so only the head could take a new sandbox.
+	rep, _ := json.Marshal(worker().Report)
+	if err := s.st.SetNodeReport(ctx, node.ID, rep, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	code, _, body := post(t, head, create)
+	d.mu.Lock()
+	created := len(d.spec)
+	d.mu.Unlock()
+	if code != http.StatusBadGateway || !strings.Contains(body, "worker is unreachable") || created != 0 {
+		t.Errorf("retry = %d %s with %d sandboxes on the head, want 502 and none", code, body, created)
+	}
+
+	// The worker's answer replaces the reservation, counting its resources once.
+	req, _ := http.NewRequest("POST", "http://node/v1/sandboxes", nil)
+	resp := &http.Response{StatusCode: http.StatusCreated, Request: req,
+		Body: io.NopCloser(strings.NewReader(`{"id":"a","name":"web","state":"running","cpu":2,"mem_mb":1024}`))}
+	if err := s.track(resp, node.ID); err != nil {
+		t.Fatal(err)
+	}
+	if m := worker(); states(m.Sandboxes) != "web=running" || m.CPUs != 6 || m.MemoryMB != 64512 {
+		t.Errorf("worker after its answer = %+v, want web running, its resources counted once", m.Report)
+	}
+}
