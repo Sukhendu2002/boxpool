@@ -19,9 +19,9 @@ info:
     with an access token from `boxpool token create --scope cli` or
     `--scope api`. The token pins the pool's CA, which signs the port's
     certificate, so a client needs nothing else to trust the head. Access
-    tokens reach health, info, login, sandboxes, snapshots, the node list
-    and the events stream; one limited to a sandbox reaches only that
-    sandbox. The other endpoints answer only on the machine's socket.
+    tokens reach health, info, login, sandboxes, snapshots, secrets, the
+    node list and the events stream; one limited to a sandbox reaches only
+    that sandbox. The other endpoints answer only on the machine's socket.
 
     Errors: every error the daemon answers, whatever its status, is a JSON
     Error with a message for people. Answers it relays from a sandbox, as
@@ -65,6 +65,8 @@ tags:
     description: The machines of a pool and their roles.
   - name: daemon
     description: The daemon itself.
+  - name: secrets
+    description: Values such as API keys, kept sealed on the head and put into sandboxes by name.
 paths:
   /v1/health:
     get:
@@ -936,6 +938,79 @@ paths:
                 $ref: "#/components/schemas/Labels"
         default:
           $ref: "#/components/responses/Error"
+  /v1/secrets:
+    get:
+      operationId: listSecrets
+      summary: List secrets, never their values
+      description: On the head; a machine that joined another head's pool answers 409, as for every secret endpoint.
+      tags: [secrets]
+      x-cli: [boxpool secret]
+      responses:
+        "200":
+          description: The secrets, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SecretInfo"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/secrets/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/SecretName"
+    get:
+      operationId: getSecret
+      summary: Read a secret's value
+      description: The head records a secret.read audit event, with the secret's name, before the value leaves. boxpool sh --secret reads values this way to put them in a sandbox.
+      tags: [secrets]
+      x-cli: [boxpool sh]
+      responses:
+        "200":
+          description: The value.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setSecret
+      summary: Store a secret, replacing any by that name
+      description: |
+        At most 64 KiB, not empty. The head seals the value with AES-256-GCM
+        under its vault key, which it keeps in the login keychain on macOS
+        and in a file only root can read on Linux, and sends to its replicas.
+        The database and the replicas hold only the sealed value.
+      tags: [secrets]
+      x-cli: [boxpool secret]
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "204":
+          description: Stored.
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: removeSecret
+      summary: Delete a secret
+      tags: [secrets]
+      x-cli: [boxpool secret]
+      responses:
+        "204":
+          description: Deleted.
+        default:
+          $ref: "#/components/responses/Error"
 components:
   securitySchemes:
     accessToken:
@@ -1183,7 +1258,7 @@ components:
     Scope:
       type: string
       enum: [cli, api, expose]
-      description: cli and api reach sandboxes, snapshots, the node list and the events stream, but not tokens, the pool or labels. expose only opens the URLs exposes make.
+      description: cli and api reach sandboxes, snapshots, secrets, the node list and the events stream, but not tokens, the pool or labels. expose only opens the URLs exposes make.
     AccessToken:
       type: object
       required: [id, scope, created_at]
@@ -1268,6 +1343,19 @@ components:
           format: int64
         warning:
           type: string
+    SecretName:
+      type: string
+      pattern: "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+      description: Usable as an environment variable name.
+    SecretInfo:
+      type: object
+      required: [name, updated_at]
+      properties:
+        name:
+          $ref: "#/components/schemas/SecretName"
+        updated_at:
+          type: string
+          format: date-time
     Labels:
       type: object
       required: [labels]

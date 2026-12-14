@@ -358,10 +358,12 @@ func TestPoolState(t *testing.T) {
 			{ID: "a", Name: "head", OS: "linux", Arch: "amd64", JoinedAt: t0, Report: []byte(`{"cpu":1}`), SeenAt: t0.Add(time.Minute)},
 			{ID: "b", Name: "mac", OS: "darwin", Arch: "arm64", JoinedAt: t0.Add(time.Second)},
 		},
-		Tokens: []JoinToken{{Hash: "h1", ExpiresAt: t0.Add(time.Hour)}, {Hash: "h2", ExpiresAt: t0.Add(2 * time.Hour)}},
+		Tokens:  []JoinToken{{Hash: "h1", ExpiresAt: t0.Add(time.Hour)}, {Hash: "h2", ExpiresAt: t0.Add(2 * time.Hour)}},
+		Secrets: []Secret{{Name: "API_KEY", Value: []byte{1, 2, 3}, UpdatedAt: t0}},
 	}
 	s.CreateJoinToken(ctx, "stale", t0)
 	s.CreateNode(ctx, Node{Name: "replaced"})
+	s.SetSecret(ctx, Secret{Name: "REPLACED", Value: []byte{9}, UpdatedAt: t0})
 	if err := s.SetPoolState(ctx, want); err != nil {
 		t.Fatal(err)
 	}
@@ -370,5 +372,36 @@ func TestPoolState(t *testing.T) {
 	}
 	if err := s.UseJoinToken(ctx, "stale", t0); !errors.Is(err, ErrTokenInvalid) {
 		t.Errorf("a token SetPoolState replaced = %v, want ErrTokenInvalid", err)
+	}
+}
+
+func TestSecrets(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, filepath.Join(t.TempDir(), "state.db"))
+	t0 := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	if _, err := s.GetSecret(ctx, "API_KEY"); !errors.Is(err, ErrSecretNotFound) {
+		t.Fatalf("GetSecret before SetSecret = %v, want ErrSecretNotFound", err)
+	}
+	for _, sec := range []Secret{
+		{Name: "API_KEY", Value: []byte{1, 2}, UpdatedAt: t0},
+		{Name: "B_TOKEN", Value: []byte{4}, UpdatedAt: t0},
+		{Name: "API_KEY", Value: []byte{3}, UpdatedAt: t0.Add(time.Hour)}, // replaces the first
+	} {
+		if err := s.SetSecret(ctx, sec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := Secret{Name: "API_KEY", Value: []byte{3}, UpdatedAt: t0.Add(time.Hour)}
+	if got, err := s.GetSecret(ctx, "API_KEY"); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("GetSecret = %+v, %v; want %+v", got, err, want)
+	}
+	if list, err := s.ListSecrets(ctx); err != nil || len(list) != 2 || !reflect.DeepEqual(list[0], want) || list[1].Name != "B_TOKEN" {
+		t.Errorf("ListSecrets = %+v, %v; want %+v, then B_TOKEN", list, err, want)
+	}
+	if err := s.DeleteSecret(ctx, "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteSecret(ctx, "API_KEY"); !errors.Is(err, ErrSecretNotFound) {
+		t.Errorf("second DeleteSecret = %v, want ErrSecretNotFound", err)
 	}
 }

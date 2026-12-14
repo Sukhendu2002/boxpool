@@ -46,11 +46,12 @@ const (
 // command is a change to the head's state. Raft applies it on every
 // replica, so it holds every value the change needs, such as times.
 type command struct {
-	Op    string           `json:"op"`
-	Hash  string           `json:"hash,omitempty"`
-	Time  time.Time        `json:"time,omitzero"`
-	Node  *store.Node      `json:"node,omitempty"`
-	State *store.PoolState `json:"state,omitempty"`
+	Op     string           `json:"op"`
+	Hash   string           `json:"hash,omitempty"`
+	Time   time.Time        `json:"time,omitzero"`
+	Node   *store.Node      `json:"node,omitempty"`
+	State  *store.PoolState `json:"state,omitempty"`
+	Secret *store.Secret    `json:"secret,omitempty"`
 }
 
 func (c command) apply(ctx context.Context, st *store.Store) error {
@@ -68,6 +69,10 @@ func (c command) apply(ctx context.Context, st *store.Store) error {
 		return st.SetNodeReport(ctx, c.Node.ID, c.Node.Report, c.Node.SeenAt)
 	case "state":
 		return st.SetPoolState(ctx, *c.State)
+	case "secret":
+		return st.SetSecret(ctx, *c.Secret)
+	case "secret.rm":
+		return st.DeleteSecret(ctx, c.Secret.Name)
 	}
 	return fmt.Errorf("unknown pool change %q", c.Op)
 }
@@ -456,15 +461,18 @@ func boolInt(b bool) int {
 
 // ReplicaRequest is the body of POST /v1/pool/replica, which the head sends
 // to a node through its tunnel: the head CA, its PKCS #8 key, the node's
-// address as the head reaches it, and the head's node ID.
+// address as the head reaches it, the head's node ID, and the vault key
+// that seals the pool's secrets.
 type ReplicaRequest struct {
 	CA       []byte `json:"ca"`
 	Key      []byte `json:"key"`
 	Addr     string `json:"addr"`
 	Admitter string `json:"admitter"`
+	VaultKey []byte `json:"vault_key,omitempty"`
 }
 
-// makeReplica gives node m the head CA and starts raft on it.
+// makeReplica gives node m the head CA and the vault key, and starts raft
+// on it.
 func (s *server) makeReplica(ctx context.Context, m member) error {
 	ca, caKey, err := auth.LoadOrCreateCA(s.info.StateDir)
 	if err != nil {
@@ -474,7 +482,12 @@ func (s *server) makeReplica(ctx context.Context, m member) error {
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(ReplicaRequest{CA: ca.Raw, Key: key, Addr: m.Addr, Admitter: s.selfID()})
+	// Made now so that every replica has it before the first secret.
+	vk, err := s.keys.Key(s.info.StateDir, true)
+	if err != nil {
+		slog.Warn("making a replica without the vault key; it cannot read secrets if promoted", "node", m.Name, "err", err)
+	}
+	body, _ := json.Marshal(ReplicaRequest{CA: ca.Raw, Key: key, Addr: m.Addr, Admitter: s.selfID(), VaultKey: vk})
 	hc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
 		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return s.tunnels.take(ctx, m.ID) },
 		DisableKeepAlives: true,
@@ -516,6 +529,11 @@ func (s *server) becomeReplica(w http.ResponseWriter, r *http.Request) {
 	if err := auth.InstallCA(s.info.StateDir, req.CA, req.Key); err != nil {
 		writeError(w, http.StatusForbidden, err)
 		return
+	}
+	if len(req.VaultKey) > 0 {
+		if err := s.keys.SaveKey(s.info.StateDir, req.VaultKey); err != nil {
+			slog.Warn("cannot keep the vault key; this machine cannot read secrets if promoted", "err", err)
+		}
 	}
 	if err := errors.Join(s.loadPoolTLS(), s.servePool()); err != nil {
 		writeError(w, http.StatusInternalServerError, err)

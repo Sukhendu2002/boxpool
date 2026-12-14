@@ -16,7 +16,7 @@ multi-tenant service for mutually hostile host owners.
 | Local daemon socket | All daemon operations and its OS privileges; root on the standard Linux service |
 | Join token | One new pool member, until used, revoked or expired; do not give it to an untrusted host owner |
 | Pool head or replica | Control of pool nodes; replicas receive the pool CA private key |
-| `cli` / `api` access token | Sandbox operations, optionally restricted by sandbox name and expiry; no token management or audit access |
+| `cli` / `api` access token | Sandbox operations and reading every [secret](#secrets), optionally restricted by sandbox name (then no secrets) and expiry; no token management or audit access |
 | App expose link | Access to that app; `--public` removes the token requirement for everyone who can reach it on the tailnet |
 | Desktop link | View and take control of that desktop, until expiry or revocation |
 
@@ -398,15 +398,16 @@ can edit the database directly.
 ### Replicas and failover
 
 From the pool's second machine on, the head replicates its state (nodes,
-their last reports, and join tokens) with raft to up to three machines,
+their last reports, join tokens and sealed secrets) with raft to up to three machines,
 itself included: always-on nodes first, then the oldest. With three or
 more machines the replicas vote and elect a new head when the head goes;
 with two, the second keeps a copy without a vote and `boxpool promote`
 makes it the head.
 
-- The head gives each replica the head CA's key, over the node's tunnel,
-  only if it matches the CA the node joined with. A replica is therefore
-  trusted as the head is, and serves port 7443 with the same CA.
+- The head gives each replica the head CA's key and the vault key, over
+  the node's tunnel; the node takes them only if the CA matches the one it
+  joined with. A replica is therefore trusted as the head is, serves port
+  7443 with the same CA and can read the pool's secrets.
 - Raft runs on port 7443: a TLS connection that negotiates the ALPN
   protocol `boxpool-raft`. Each side presents its node certificate. A
   replica accepts raft only from a node in its raft configuration, or,
@@ -434,6 +435,37 @@ who can reach port 7443 can attempt a handshake; restrict it with a host
 firewall if the network is untrusted. Join tokens name the head that
 issued them, so a token from before a failover does not reach the new
 head; issue a new one there.
+
+### Secrets
+
+`boxpool secret set NAME` stores a value such as an API key on the head
+(#58). The head seals it with AES-256-GCM under a 256-bit vault key and
+binds it to its name, so a sealed value cannot be moved to another name.
+`state.db`, its raft log and the replicas hold only sealed values.
+
+- The vault key is kept apart from `state.db`: in the login keychain on
+  macOS, through `/usr/bin/security`, and in `vault.key` in the state
+  directory, readable by its owner only (root, for the standard Linux
+  service), elsewhere. A key file others can read is refused.
+- `boxpool sh --secret NAME` reads the value from the head and puts it in
+  the command's environment. `--secret NAME:file=/run/secrets/PATH` writes
+  it to a file readable by root only in `/run`, a tmpfs on every backend.
+  Neither reaches the sandbox's disk, so snapshots never hold a secret
+  Boxpool put there. A file lasts until the sandbox stops.
+- Each read of a value is in the [audit log](#audit-log) as `secret.read`,
+  with the token that made it, before the value leaves the head, as are
+  `secret.set` and `secret.rm`. Values never appear in the log or in
+  `secret ls`.
+- `cli` and `api` access tokens read every secret; a token limited to a
+  sandbox reads none. Secrets are managed on the head; other members of a
+  pool refuse.
+
+Limits: anything in the sandbox can read a secret given to it, and can
+write it to disk, where a snapshot then holds it. Pausing a sandbox saves
+its memory, secrets in its environment and in `/run/secrets` included, on
+the host's disk. A value is in plain text in the CLI that reads it. A
+replica made by an earlier release has no vault key: after a failover to
+it, set the secrets again.
 
 ## Hardening checks (#53)
 

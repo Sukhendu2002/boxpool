@@ -152,6 +152,8 @@ func auditTarget(action string, r *http.Request, out *auditResponse) (string, []
 		return hash[:min(len(hash), store.AccessIDLen)], nil, nil
 	case "login":
 		return auditActor(r), nil, nil
+	case "secret.set", "secret.read", "secret.rm":
+		return r.PathValue("name"), nil, nil // never the value
 	}
 	return "", nil, fmt.Errorf("unknown audit action %q", action)
 }

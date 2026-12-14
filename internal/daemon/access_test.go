@@ -38,6 +38,8 @@ func TestAllowed(t *testing.T) {
 		{cli, "DELETE", "/v1/snapshots/s", "", true},
 		{cli, "GET", "/v1/nodes", "", true},
 		{api, "GET", "/v1/events", "", true},
+		{cli, "GET", "/v1/secrets/API_KEY", "", true},
+		{api, "PUT", "/v1/secrets/API_KEY", "", true},
 		{cli, "POST", "/v1/nodes", "", false},
 		{cli, "GET", "/v1/logs", "", false},
 		{cli, "POST", "/v1/tokens", "", false},
@@ -67,6 +69,8 @@ func TestAllowed(t *testing.T) {
 		{web, "GET", "/v1/snapshots", "", false},
 		{web, "GET", "/v1/nodes", "", false},
 		{web, "GET", "/v1/events", "", false}, // every sandbox's changes
+		{web, "GET", "/v1/secrets/API_KEY", "", false},
+		{web, "GET", "/v1/secrets", "", false},
 
 		{expose, "GET", "/v1/health", "", false},
 		{expose, "GET", "/v1/sandboxes", "", false},

@@ -146,7 +146,7 @@ printf '%s\n' "$limit"`))
 		t.Errorf("exit 7 = %d, %v", code, err)
 	}
 	copyRoundTrip(t, ctx, c, sb.Name)
-	snapshotRoundTrip(t, ctx, c, sb.Name, backend)
+	snapshotRoundTrip(t, ctx, c, dir, sb.Name, backend)
 
 	// ls, stop and rm, across a daemon restart.
 	other, err := c.CreateSandbox(ctx, daemon.CreateRequest{Name: "other", CPUs: 1, MemoryMB: 512, DiskGB: 3})
@@ -302,10 +302,11 @@ func copyRoundTrip(t *testing.T, ctx context.Context, c *client.Client, name str
 	}
 }
 
-// snapshotRoundTrip snapshots the running sandbox, starts two sandboxes
-// from the snapshot, changes one and checks the other, then removes both
-// and the snapshot.
-func snapshotRoundTrip(t *testing.T, ctx context.Context, c *client.Client, name, backend string) {
+// snapshotRoundTrip snapshots the running sandbox, with a secret in its
+// environment and in a file, and checks the snapshot holds its disk but
+// not the secret. It starts two sandboxes from the snapshot, changes one
+// and checks the other, then removes both and the snapshot.
+func snapshotRoundTrip(t *testing.T, ctx context.Context, c *client.Client, dir, name, backend string) {
 	t.Helper()
 	run := func(sandbox, script string) string {
 		t.Helper()
@@ -330,9 +331,37 @@ func snapshotRoundTrip(t *testing.T, ctx context.Context, c *client.Client, name
 	// A deleted image file stays deleted, and a relative link out of /root
 	// survives the copy.
 	run(name, "rm -f /root/.bashrc && ln -s ../tmp /root/tmplink")
+	// Secrets go in the environment and in /run/secrets, never on disk.
+	const secret, onDisk = "sk-it-secret-7d1f0c3a", "it-disk-marker-5e9b2a41"
+	if err := c.SetSecret(ctx, "IT_SECRET", []byte(secret)); err != nil {
+		t.Fatal(err)
+	}
+	value, err := c.Secret(ctx, "IT_SECRET")
+	if err != nil || string(value) != secret {
+		t.Fatalf("secret = %q, %v", value, err)
+	}
+	if err := c.WriteSecretFile(ctx, name, client.SecretDir+"/it", value); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(name, "cat /run/secrets/it && stat -c %a /run/secrets/it"); got != secret+"400\n" {
+		t.Errorf("secret file = %q", got)
+	}
+	var out bytes.Buffer
+	s, err := c.Exec(ctx, name, agent.ExecRequest{Argv: []string{"sh", "-c", `printf %s "$IT_SECRET"`}, Env: []string{"IT_SECRET=" + string(value)}}, &out, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, err := s.Wait(); code != 0 || err != nil || out.String() != secret {
+		t.Errorf("secret in the environment = %q, exit %d, %v", out.String(), code, err)
+	}
+	run(name, "echo "+onDisk+" > /root/marker && sync")
 	snap, err := c.SnapshotSandbox(ctx, name, "it-snap")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The marker shows the scan reads the disk's files.
+	if path := filepath.Join(dir, "snapshots", snap.ID); !fileContains(t, path, onDisk) || fileContains(t, path, secret) {
+		t.Errorf("snapshot %s: want the disk marker and not the secret", path)
 	}
 	if snap.Warning != "" {
 		t.Logf("snapshot warning: %s", snap.Warning)
@@ -384,5 +413,33 @@ func removeAll(t *testing.T, dir, backend string) {
 		if err := d.Remove(ctx, sb.ID); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// fileContains reports whether the file at path holds s, reading it a
+// chunk at a time: a snapshot is a whole disk.
+func fileContains(t *testing.T, path, s string) bool {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	buf := make([]byte, 1<<20)
+	kept := 0 // the end of the last chunk, which a match may start in
+	for {
+		n, err := f.Read(buf[kept:])
+		if bytes.Contains(buf[:kept+n], []byte(s)) {
+			return true
+		}
+		if err == io.EOF {
+			return false
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		keep := min(len(s)-1, kept+n)
+		copy(buf, buf[kept+n-keep:kept+n])
+		kept = keep
 	}
 }

@@ -13,7 +13,7 @@ import sys
 HELP_COMMANDS = (
     "daemon", "join", "token", "login", "logout", "node", "promote", "sh",
     "exec", "cp", "skills", "ls", "logs", "audit", "start", "stop", "pause", "resume",
-    "rm", "snapshot", "desktop", "expose",
+    "rm", "snapshot", "secret", "desktop", "expose",
 )
 # Service help varies by OS. The portable reference uses their root-help
 # descriptions and points readers to their own binary for installer details.

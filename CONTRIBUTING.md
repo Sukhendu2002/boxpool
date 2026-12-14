@@ -57,6 +57,7 @@ go build -o bin/boxpool ./cmd/boxpool
 | [internal/backend/](internal/backend/) | Shared guest setup and Firecracker, VZ and Docker drivers |
 | [internal/agent/](internal/agent/) | Guest exec/file protocol and browser desktop assets |
 | [internal/store/](internal/store/) | Persistent state and migrations |
+| [internal/vault/](internal/vault/) | Secret encryption and the vault key in the keychain or a key file |
 | [internal/transport/](internal/transport/) | Node connectivity over direct/tailnet TCP |
 | [internal/auth/](internal/auth/), [internal/resources/](internal/resources/), [internal/preflight/](internal/preflight/) | Trust, resource admission and host checks |
 | [internal/artifacts/](internal/artifacts/), [internal/diskspace/](internal/diskspace/), [internal/power/](internal/power/) | Pinned image downloads, disk capacity and host sleep/power reporting |

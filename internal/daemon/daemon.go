@@ -33,6 +33,7 @@ import (
 	"boxpool.run/boxpool/internal/backend"
 	"boxpool.run/boxpool/internal/resources"
 	"boxpool.run/boxpool/internal/store"
+	"boxpool.run/boxpool/internal/vault"
 )
 
 // SocketName is the API socket's file name inside the state directory.
@@ -197,6 +198,7 @@ type server struct {
 	id           atomic.Value                 // string: this machine's node ID, once in a pool
 	head         atomic.Value                 // string: the head a node reports to
 	exposed      map[int]*exposeServer        // by loopback port; guarded by poolMu
+	keys         vault.Keys                   // the vault key's place: files in StateDir, but Run's is the OS's
 }
 
 // prepareStateDir checks permissions before opening a lock, log or socket.
@@ -223,7 +225,7 @@ func Handler(info Info, st *store.Store, d Driver) http.Handler {
 func newServer(info Info, st *store.Store, d Driver) *server {
 	return &server{st: st, d: d, snapshots: filepath.Join(info.StateDir, "snapshots"), info: info,
 		capacity: &resources.Manager{StateDir: info.StateDir}, poolDone: make(chan struct{}), logShutdown: context.Background(),
-		poolAddr: ":" + auth.JoinPort}
+		poolAddr: ":" + auth.JoinPort, keys: vault.Files{}}
 }
 
 func (s *server) handler() http.Handler {
@@ -314,6 +316,10 @@ func (s *server) routes() map[string]http.HandlerFunc {
 		"POST /v1/pool/promote":                  s.promote,
 		"POST /v1/pool/replica":                  s.becomeReplica,
 		"PUT /v1/labels":                         s.setLabels,
+		"GET /v1/secrets":                        s.listSecrets,
+		"PUT /v1/secrets/{name}":                 s.audit("secret.set", s.setSecret),
+		"GET /v1/secrets/{name}":                 s.audit("secret.read", s.getSecret),
+		"DELETE /v1/secrets/{name}":              s.audit("secret.rm", s.removeSecret),
 	}
 }
 

@@ -52,6 +52,9 @@ func TestFSM(t *testing.T) {
 		{Op: "node", Node: &store.Node{ID: "n1", Name: "mac", OS: "darwin", Arch: "arm64", JoinedAt: t0}},
 		{Op: "report", Node: &store.Node{ID: "n1", Report: []byte(`{"cpu":2}`), SeenAt: t0}},
 		{Op: "use", Hash: "old", Time: t0},
+		{Op: "secret", Secret: &store.Secret{Name: "GONE", Value: []byte{1}, UpdatedAt: t0}},
+		{Op: "secret", Secret: &store.Secret{Name: "API_KEY", Value: []byte{2}, UpdatedAt: t0}},
+		{Op: "secret.rm", Secret: &store.Secret{Name: "GONE"}},
 	}
 	apply := func() {
 		t.Helper()
@@ -64,8 +67,9 @@ func TestFSM(t *testing.T) {
 	}
 	apply()
 	want := store.PoolState{
-		Nodes:  []store.Node{{ID: "n1", Name: "mac", OS: "darwin", Arch: "arm64", JoinedAt: t0, Report: []byte(`{"cpu":2}`), SeenAt: t0}},
-		Tokens: []store.JoinToken{{Hash: "new", ExpiresAt: t0.Add(time.Hour)}},
+		Nodes:   []store.Node{{ID: "n1", Name: "mac", OS: "darwin", Arch: "arm64", JoinedAt: t0, Report: []byte(`{"cpu":2}`), SeenAt: t0}},
+		Tokens:  []store.JoinToken{{Hash: "new", ExpiresAt: t0.Add(time.Hour)}},
+		Secrets: []store.Secret{{Name: "API_KEY", Value: []byte{2}, UpdatedAt: t0}},
 	}
 	if got, err := st.PoolState(ctx); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("state = %+v, %v; want %+v", got, err, want)
@@ -453,6 +457,13 @@ func TestPromote(t *testing.T) {
 	}
 	tok := token(t, a)
 	waitFor(t, "the replica to list every sandbox", func() bool { return sandboxes(t, b) == "on-a=running on-b=running" })
+	if code, body := send(t, a.local, "PUT", "/v1/secrets/API_KEY", "sk-123"); code != http.StatusNoContent {
+		t.Fatalf("set a secret on the head = %d %s", code, body)
+	}
+	waitFor(t, "the replica to have the secret", func() bool {
+		_, err := b.s.st.GetSecret(context.Background(), "API_KEY")
+		return err == nil
+	})
 
 	if code, body := send(t, b.local, "POST", "/v1/pool/promote", ""); code != http.StatusConflict || !strings.Contains(body, "still reachable") {
 		t.Errorf("promote with the head up = %d %s", code, body)
@@ -472,6 +483,10 @@ func TestPromote(t *testing.T) {
 	})
 	if code, body := revoke(t, b, tok); code != http.StatusNoContent {
 		t.Errorf("revoke a token from before the promotion = %d %s", code, body)
+	}
+	// The replica got the vault key with the CA, so it decrypts the secret.
+	if code, body := send(t, b.local, "GET", "/v1/secrets/API_KEY", ""); code != http.StatusOK || body != "sk-123" {
+		t.Errorf("secret on the promoted head = %d %q, want sk-123", code, body)
 	}
 
 	// Back, the old head finds it was replaced, and follows the new one.

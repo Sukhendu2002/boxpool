@@ -369,6 +369,29 @@ func TestSh(t *testing.T) {
 		}
 	})
 
+	t.Run("with a secret", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := client.New(tmp).SetSecret(ctx, "API_KEY", []byte("sk-from-the-vault")); err != nil {
+			t.Fatal(err)
+		}
+		r, tm := boxpool(t, tmp, "sh", "--secret", "API_KEY", "--name", "with-secret", "--", "/bin/sh", "-c", `printf 'key=%s\n' "$API_KEY"`)
+		stderr := r.wait(t, 0)
+		tm.mu.Lock()
+		out := tm.out.String()
+		tm.mu.Unlock()
+		if !strings.Contains(out, "key=sk-from-the-vault") {
+			t.Errorf("terminal output %q lacks the secret in the environment; stderr %q", out, stderr)
+		}
+		// A missing secret stops sh before it creates a sandbox.
+		if r, _ := boxpool(t, tmp, "sh", "--secret", "NOPE", "--name", "never"); !strings.Contains(r.wait(t, 1), "secret NOPE not found") {
+			t.Error("sh with a missing secret did not say so")
+		}
+		if _, err := client.New(tmp).GetSandbox(ctx, "never"); err == nil {
+			t.Error("sh with a missing secret created its sandbox")
+		}
+	})
+
 	t.Run("unknown name", func(t *testing.T) {
 		r, _ := boxpool(t, tmp, "sh", "nope")
 		if stderr := r.wait(t, 1); !strings.Contains(stderr, `sandbox "nope" not found`) {
