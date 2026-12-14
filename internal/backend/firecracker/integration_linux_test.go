@@ -75,6 +75,10 @@ func TestIntegration(t *testing.T) {
 		if !found {
 			t.Errorf("List does not show %s running: %+v", id, list)
 		}
+		// Boots 2 and 3 are cold restarts, not the first boot that names the guest.
+		if got := run("cat /proc/sys/kernel/hostname"); got != "it-"+id+"\n" {
+			t.Errorf("boot %d: hostname %q, want it-%s", boot, got, id)
+		}
 		if boot == 1 {
 			v, err := d.agent(l).Version(ctx)
 			if err != nil {

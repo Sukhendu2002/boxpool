@@ -106,8 +106,8 @@ func Check(t *testing.T, ctx context.Context, d Driver, network bool, prepared f
 		if err := d.Start(ctx, id); err != nil {
 			t.Fatal(err)
 		}
-		if got := run("cat /etc/machine-id; cat /root/clone-private"); got != identity+"\nkept" {
-			t.Fatalf("cold restart lost identity or disk: %q", got)
+		if got := run("cat /etc/machine-id; cat /root/clone-private; cat /proc/sys/kernel/hostname"); got != identity+"\nkept\n"+id {
+			t.Fatalf("cold restart lost identity, disk or hostname: %q", got)
 		}
 	}
 }
