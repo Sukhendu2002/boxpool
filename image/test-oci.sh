@@ -10,7 +10,8 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 docker run --rm -i --entrypoint /bin/sh "$image" -ec \
     'test ! -L /sbin/init; test -x /sbin/init; cmp /sbin/init -' < "$repo/image/init"
 [[ $(docker run --rm "$image" cat /etc/boxpool-image) == "$version" ]]
-docker run --rm --network none "$image" sh -ec 'claude --version; codex --version; gemini --version'
+docker run --rm --network none "$image" sh -ec 'claude --version; codex --version; gemini --version
+    git --version; curl --version; python3 --version; ssh -V'
 cid=$(docker run -d --network none "$image")
 trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
 for ((i=0; i<50; i++)); do
@@ -66,4 +67,4 @@ docker exec "$cid" sh -ec '
 docker stop --timeout 5 "$cid" >/dev/null
 [[ $(docker inspect -f '{{.State.ExitCode}}' "$cid") == 0 ]]
 docker logs "$cid" 2>&1 | grep -F 'agent stopped'
-echo 'OCI version, agent CLIs, unprivileged unix socket, orphan reaping and SIGTERM forwarding: OK'
+echo 'OCI version, agent CLIs, developer tools, unprivileged unix socket, orphan reaping and SIGTERM forwarding: OK'

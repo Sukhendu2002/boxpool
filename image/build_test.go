@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -169,6 +170,30 @@ exit 1
 	for _, want := range []string{"IMAGE_VARIANT=desktop", "desktop", "boxpool-desktop:desktop-dev-arm64"} {
 		if !strings.Contains("\n"+string(out), "\n"+want+"\n") {
 			t.Fatalf("missing %s in %s", want, out)
+		}
+	}
+}
+
+// Agents need these in every backend; Docker's read-only root cannot add them.
+func TestUserlandInstallsDeveloperTools(t *testing.T) {
+	dockerfile, err := os.ReadFile("Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stage, ok := strings.Cut(string(dockerfile), "FROM ${DEBIAN} AS userland\n")
+	if !ok {
+		t.Fatal("userland stage not found")
+	}
+	stage, _, _ = strings.Cut(stage, "\nFROM ")
+	_, install, ok := strings.Cut(stage, "boxpool-apt install ")
+	if !ok {
+		t.Fatal("userland apt install not found")
+	}
+	install, _, _ = strings.Cut(install, "&&")
+	packages := strings.Fields(strings.ReplaceAll(install, "\\", " "))
+	for _, want := range []string{"git", "curl", "python3", "openssh-client"} {
+		if !slices.Contains(packages, want) {
+			t.Errorf("userland installs %v, missing %s", packages, want)
 		}
 	}
 }

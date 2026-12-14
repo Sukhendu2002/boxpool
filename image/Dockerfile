@@ -48,6 +48,7 @@ COPY image/apt.conf /etc/apt/apt.conf.d/80boxpool-downloads
 COPY --chmod=0755 image/apt-retry.sh /usr/local/sbin/boxpool-apt
 RUN timeout --kill-after=5s 5m boxpool-apt update \
     && timeout --kill-after=5s 10m boxpool-apt install tini ca-certificates mount procps \
+       git curl python3 openssh-client \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /dev/pts /dev/shm /proc /sys /run/boxpool /tmp /var/tmp /root \
     && chmod 1777 /tmp /var/tmp

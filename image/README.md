@@ -2,7 +2,9 @@
 
 Issue #8: one Debian slim userland for Firecracker, Apple Virtualization
 (`vz`) and Docker. No systemd or desktop packages. Claude Code, Codex and
-Gemini CLI are preinstalled (issue #23, see [Coding agents](#coding-agents)). The VM
+Gemini CLI are preinstalled (issue #23, see [Coding agents](#coding-agents)),
+with `git`, `curl`, `python3` and `openssh-client` for them to use (issue #167;
+Docker's root filesystem is read-only, so they cannot be added later). The VM
 rootfs is the **same Dockerfile userland stage** as the OCI image, including
 the same statically linked `boxpool-agent` and `/etc/boxpool-image` version.
 
