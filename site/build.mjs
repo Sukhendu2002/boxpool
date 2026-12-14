@@ -155,7 +155,7 @@ function shell({ title, description, body, docs = false, url = "/" }) {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="go-import" content="boxpool.run/boxpool git ${repository}">
 <title>${escape(title === "Boxpool" ? "Boxpool — Your machines. One workspace pool." : `${title} · Boxpool`)}</title>
-<meta name="description" content="${escape(description)}"><meta name="theme-color" content="#f7f8f2">
+<meta name="description" content="${escape(description)}"><meta name="theme-color" content="#0a0b0b">
 <link rel="canonical" href="https://boxpool.run${url}"><meta property="og:title" content="${escape(title)}"><meta property="og:description" content="${escape(description)}"><meta property="og:type" content="website"><meta property="og:url" content="https://boxpool.run${url}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css"><script src="/app.js" defer></script></head>
 <body class="${docs ? "docs-page" : "home-page"}"><a class="skip-link" href="#main">Skip to content</a>
