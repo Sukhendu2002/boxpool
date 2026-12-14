@@ -134,6 +134,8 @@ func hostNetwork(ctx context.Context, table, bridge string) error {
 	return err
 }
 
+// Cloud metadata (169.254.169.254) is link-local; only DNS on port 53, which
+// Oracle, GCP and AWS serve from it, may reach that range.
 func dockerRules(table, bridge, uplink string) string {
 	return fmt.Sprintf(`table inet %s {
 	chain prerouting {
@@ -141,6 +143,8 @@ func dockerRules(table, bridge, uplink string) string {
 		iifname "%s" meta nfproto ipv6 drop
 		iifname "%s" fib saddr . iif oif missing drop
 		iifname "%s" ct direction original fib daddr type local drop
+		iifname "%s" ip daddr 169.254.0.0/16 meta l4proto != { tcp, udp } drop
+		iifname "%s" ip daddr 169.254.0.0/16 th dport != 53 drop
 	}
 	chain input {
 		type filter hook input priority filter; policy accept;
@@ -154,7 +158,7 @@ func dockerRules(table, bridge, uplink string) string {
 		oifname "%s" drop
 	}
 }
-`, table, bridge, bridge, bridge, bridge, bridge, bridge, uplink, bridge, bridge)
+`, table, bridge, bridge, bridge, bridge, bridge, bridge, bridge, bridge, uplink, bridge, bridge)
 }
 
 func networkCommand(ctx context.Context, stdin, name string, args ...string) ([]byte, error) {

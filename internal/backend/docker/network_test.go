@@ -143,3 +143,15 @@ func TestNetworkProtectionFailureRollsBackCreate(t *testing.T) {
 		t.Fatal("created container despite firewall failure")
 	}
 }
+
+func TestDockerRulesBlockMetadata(t *testing.T) {
+	rules := dockerRules("bp_d_x", "br-0123456789ab", "eth0")
+	for _, want := range []string{
+		`iifname "br-0123456789ab" ip daddr 169.254.0.0/16 meta l4proto != { tcp, udp } drop`,
+		`iifname "br-0123456789ab" ip daddr 169.254.0.0/16 th dport != 53 drop`,
+	} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("rules lack %q:\n%s", want, rules)
+		}
+	}
+}

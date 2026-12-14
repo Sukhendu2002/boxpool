@@ -97,6 +97,9 @@ func Run(ctx context.Context, t *testing.T, c *agent.Client, backend string, gat
 	} else if e, ok := err.(net.Error); !ok || !e.Timeout() {
 		t.Fatal(err)
 	}
+	// Cloud instance metadata is link-local. GitHub's Azure runners serve it,
+	// so there this is a real denial, not just an unreachable address.
+	run(`if timeout 3 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80'; then echo "guest reached cloud metadata"; exit 1; fi`)
 	// Legitimate name resolution and outbound TCP must still work.
 	run(`timeout 20 bash -c 'exec 3<>/dev/tcp/example.com/80; printf "HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n" >&3; head -n1 <&3' | grep '^HTTP/'`)
 }

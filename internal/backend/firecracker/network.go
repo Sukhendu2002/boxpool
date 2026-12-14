@@ -77,6 +77,11 @@ func nameservers(conf []byte) []netip.Addr {
 	return addrs
 }
 
+// linkLocal holds cloud instance metadata (169.254.169.254 on AWS, GCP,
+// Azure and Oracle). Guests may reach only port 53 there: Oracle, GCP and
+// AWS serve DNS from it, and metadata is HTTP.
+const linkLocal = "169.254.0.0/16"
+
 // tableName is boxpool's nftables table.
 const tableName = "inet boxpool"
 
@@ -92,6 +97,8 @@ table %[1]s {
 	chain prerouting {
 		type filter hook prerouting priority raw; policy accept;
 		iifname "%[2]s*" fib saddr . iif oif missing drop comment "source address not routed through this tap"
+		iifname "%[2]s*" ip daddr %[5]s meta l4proto != { tcp, udp } drop comment "cloud metadata"
+		iifname "%[2]s*" ip daddr %[5]s th dport != 53 drop comment "cloud metadata; cloud DNS shares it"
 	}
 	chain input {
 		type filter hook input priority filter; policy accept;
@@ -109,7 +116,7 @@ table %[1]s {
 		oifname "%[3]s" ip saddr %[4]s masquerade
 	}
 }
-`, tableName, tapPrefix, uplink, subnet)
+`, tableName, tapPrefix, uplink, subnet, linkLocal)
 }
 
 // deleteTable removes boxpool's table if it exists.
