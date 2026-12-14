@@ -1,0 +1,1279 @@
+openapi: 3.1.0
+info:
+  title: Boxpool API
+  version: v1
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+  description: |
+    The HTTP API of the Boxpool daemon. The boxpool CLI uses nothing else,
+    and each operation's x-cli lists the commands that call it.
+
+    Every machine serves the API without authentication on the unix socket
+    boxpool.sock in its state directory (/var/lib/boxpool on Linux,
+    ~/Library/Application Support/boxpool on macOS):
+
+        curl --unix-socket /var/lib/boxpool/boxpool.sock http://boxpool/v1/sandboxes
+
+    A pool's head also serves it on its pool port, port 7443, to requests
+    with an access token from `boxpool token create --scope cli` or
+    `--scope api`. The token pins the pool's CA, which signs the port's
+    certificate, so a client needs nothing else to trust the head. Access
+    tokens reach health, info, login, sandboxes, snapshots, the node list
+    and the events stream; one limited to a sandbox reaches only that
+    sandbox. The other endpoints answer only on the machine's socket.
+
+    Errors: every error the daemon answers, whatever its status, is a JSON
+    Error with a message for people. Answers it relays from a sandbox, as
+    for ports and the desktop, are the sandbox's.
+
+    Names are unique in a pool and every sandbox endpoint takes one.
+    Creating a sandbox with a name that exists starts that sandbox instead,
+    so retrying a create that names its sandbox never makes a second one.
+
+    Streams: GET /v1/sandboxes/{name}/exec is a WebSocket carrying the exec
+    protocol of docs/agent-protocol.md, for commands and shells. GET
+    /v1/events is a WebSocket of sandbox changes. The logs endpoints answer
+    plain text, which follow=true keeps streaming.
+
+    Durations are nanoseconds (ttl_ns). The endpoints nodes use to talk to
+    their head on the pool port with a pool client certificate (POST
+    /v1/nodes, POST /v1/heartbeat, GET /v1/tunnel and GET /v1/pool/raft)
+    are internal and not part of this API.
+servers:
+  - url: https://{head}:7443
+    description: A pool's head, with an access token.
+    variables:
+      head:
+        default: localhost
+        description: The head's host name or address.
+security:
+  - accessToken: []
+  - {}
+tags:
+  - name: sandboxes
+    description: Create, run and remove sandboxes, and reach into them.
+  - name: streams
+    description: WebSockets and followed logs.
+  - name: snapshots
+    description: Named copies of sandbox disks that new sandboxes start from.
+  - name: exposes
+    description: HTTPS URLs for sandbox ports, served by the head.
+  - name: tokens
+    description: Join tokens for nodes, access tokens for clients.
+  - name: pool
+    description: The machines of a pool and their roles.
+  - name: daemon
+    description: The daemon itself.
+paths:
+  /v1/health:
+    get:
+      operationId: health
+      summary: Check that the daemon answers
+      tags: [daemon]
+      x-cli: [boxpool up, boxpool ls]
+      responses:
+        "200":
+          description: The daemon is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/info:
+    get:
+      operationId: info
+      summary: Describe the daemon and its machine
+      tags: [daemon]
+      x-cli: [boxpool version, boxpool up, boxpool sh]
+      responses:
+        "200":
+          description: The daemon.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Info"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/logs:
+    get:
+      operationId: daemonLogs
+      summary: Read the daemon's log
+      tags: [streams, daemon]
+      x-cli: [boxpool logs]
+      parameters:
+        - $ref: "#/components/parameters/follow"
+      responses:
+        "200":
+          $ref: "#/components/responses/Log"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/login:
+    post:
+      operationId: login
+      summary: Check an access token
+      description: Answers 204 to a request with a valid access token, and 401 on the unix socket, where there is none.
+      tags: [tokens]
+      x-cli: [boxpool login]
+      responses:
+        "204":
+          description: The token is valid.
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/audit:
+    get:
+      operationId: listAudit
+      summary: Read the audit log
+      description: The head's record of the last 90 days of changes and who made them, newest first. A machine that joined another head's pool answers 409.
+      tags: [daemon]
+      x-cli: [boxpool audit]
+      parameters:
+        - name: before
+          in: query
+          description: Only events with a lower ID; 0 starts at the newest.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+      responses:
+        "200":
+          description: The events.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AuditEvent"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/events:
+    get:
+      operationId: events
+      summary: Stream sandbox changes (WebSocket)
+      description: |
+        Upgrades to a WebSocket that sends one Event per text message for
+        the sandboxes GET /v1/sandboxes lists: first one "added" event for
+        each that exists, then an event whenever one is added, changes state
+        or is removed. Changes are seen about once a second, so a sandbox
+        that changes twice within one can report only the last state. The
+        client sends nothing. Not open to access tokens limited to one
+        sandbox.
+      tags: [streams, sandboxes]
+      responses:
+        "101":
+          description: Switching to the WebSocket.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes:
+    get:
+      operationId: listSandboxes
+      summary: List sandboxes
+      description: This machine's sandboxes, oldest first. A head then lists its nodes' sandboxes as they last reported them, unreachable while their node is.
+      tags: [sandboxes]
+      x-cli: [boxpool ls]
+      responses:
+        "200":
+          description: The sandboxes.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Sandbox"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createSandbox
+      summary: Create and start a sandbox, or start the one with its name
+      description: |
+        Idempotent on the name. When a sandbox with the name exists anywhere
+        in the pool, it is started if it is not running and returned with
+        200; its resources stay as they were. A request with another image,
+        or one that restores a snapshot (from), conflicts with it (409).
+        Otherwise the sandbox is created and started, and returned with 201.
+
+        So retrying a create that names its sandbox never makes a second
+        sandbox, even after a lost answer: the head keeps the name on the
+        node it sent the create to, listed as creating until the node's
+        answer or next report replaces it, and sends every retry there. A
+        create without
+        a name gets a new name (sb- and six hex digits) and a new sandbox
+        each time.
+
+        On a head, os, arch and node pick where a new sandbox goes; with
+        none, the machine with the most free memory takes it.
+      tags: [sandboxes]
+      x-cli: [boxpool sh]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRequest"
+      responses:
+        "200":
+          description: The sandbox existed, and is running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sandbox"
+        "201":
+          description: The sandbox was created, and is running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sandbox"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}:
+    parameters:
+      - $ref: "#/components/parameters/name"
+    get:
+      operationId: getSandbox
+      summary: Get a sandbox
+      tags: [sandboxes]
+      x-cli: [boxpool sh]
+      responses:
+        "200":
+          $ref: "#/components/responses/Sandbox"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: removeSandbox
+      summary: Delete a sandbox
+      description: Deletes its process, disk, network and reservation, and returns it as it was. A running or paused sandbox is refused (409) unless force is true, which stops it first.
+      tags: [sandboxes]
+      x-cli: [boxpool rm]
+      parameters:
+        - name: force
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          $ref: "#/components/responses/Sandbox"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}/start:
+    parameters:
+      - $ref: "#/components/parameters/name"
+    post:
+      operationId: startSandbox
+      summary: Start a stopped sandbox from its disk
+      description: Starting a running sandbox does nothing.
+      tags: [sandboxes]
+      x-cli: [boxpool start]
+      responses:
+        "200":
+          $ref: "#/components/responses/Sandbox"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}/stop:
+    parameters:
+      - $ref: "#/components/parameters/name"
+    post:
+      operationId: stopSandbox
+      summary: Stop a sandbox, keeping its disk and reservation
+      description: A warning says when it did not shut down cleanly, so its disk may be inconsistent.
+      tags: [sandboxes]
+      x-cli: [boxpool stop]
+      responses:
+        "200":
+          $ref: "#/components/responses/Sandbox"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}/pause:
+    parameters:
+      - $ref: "#/components/parameters/name"
+    post:
+      operationId: pauseSandbox
+      summary: Pause a running sandbox, keeping its memory
+      description: A backend that cannot save memory (Docker, or a VM vz cannot save) stops the sandbox instead, with a warning.
+      tags: [sandboxes]
+      x-cli: [boxpool pause]
+      responses:
+        "200":
+          $ref: "#/components/responses/Sandbox"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}/resume:
+    parameters:
+      - $ref: "#/components/parameters/name"
+    post:
+      operationId: resumeSandbox
+      summary: Resume a paused sandbox
+      description: Boots one that pause had to stop from its disk. Resuming a running sandbox does nothing.
+      tags: [sandboxes]
+      x-cli: [boxpool resume]
+      responses:
+        "200":
+          $ref: "#/components/responses/Sandbox"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}/snapshot:
+    parameters:
+      - $ref: "#/components/parameters/name"
+    post:
+      operationId: snapshotSandbox
+      summary: Save the sandbox's disk as a named snapshot
+      description: A running sandbox is stopped for the copy and started again, losing its processes and memory. A paused one is refused (409).
+      tags: [snapshots]
+      x-cli: [boxpool snapshot]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  $ref: "#/components/schemas/Name"
+      responses:
+        "201":
+          description: The snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Snapshot"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}/logs:
+    parameters:
+      - $ref: "#/components/parameters/name"
+    get:
+      operationId: sandboxLogs
+      summary: Read the sandbox's console
+      description: Answers 501 on a backend without consoles.
+      tags: [streams, sandboxes]
+      x-cli: [boxpool logs]
+      parameters:
+        - $ref: "#/components/parameters/follow"
+      responses:
+        "200":
+          $ref: "#/components/responses/Log"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}/exec:
+    parameters:
+      - $ref: "#/components/parameters/name"
+    get:
+      operationId: exec
+      summary: Run a command or a shell (WebSocket)
+      description: |
+        Upgrades to a WebSocket that relays the guest agent's exec protocol
+        unchanged (docs/agent-protocol.md): the client sends the command,
+        optionally with a terminal, then stdin; the agent sends stdout,
+        stderr and the exit code. The command is killed when the connection
+        drops. A sandbox whose agent cannot be reached answers 502 before
+        the upgrade.
+      tags: [streams, sandboxes]
+      x-cli: [boxpool exec, boxpool sh]
+      responses:
+        "101":
+          description: Switching to the WebSocket.
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}/files:
+    parameters:
+      - $ref: "#/components/parameters/name"
+      - name: path
+        in: query
+        required: true
+        description: An absolute path in the sandbox.
+        schema:
+          type: string
+    get:
+      operationId: downloadFiles
+      summary: Download a file or directory as a tar
+      description: The tar is rooted at the path's base name and comes from the guest, so it is untrusted. A transfer that fails after it starts is cut short; read to the end to detect it.
+      tags: [sandboxes]
+      x-cli: [boxpool cp]
+      responses:
+        "200":
+          description: The tar.
+          content:
+            application/x-tar:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: uploadFiles
+      summary: Extract a tar into a directory
+      description: The directory must exist.
+      tags: [sandboxes]
+      x-cli: [boxpool cp]
+      requestBody:
+        required: true
+        content:
+          application/x-tar:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "204":
+          description: Extracted.
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}/desktop:
+    parameters:
+      - $ref: "#/components/parameters/name"
+    get:
+      operationId: getDesktop
+      summary: Describe the sandbox's desktop
+      tags: [sandboxes]
+      responses:
+        "200":
+          $ref: "#/components/responses/Desktop"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: startDesktop
+      summary: Start the sandbox's desktop
+      description: Needs the desktop image. Starting a running desktop does nothing.
+      tags: [sandboxes]
+      x-cli: [boxpool desktop]
+      responses:
+        "200":
+          $ref: "#/components/responses/Desktop"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}/desktop/control:
+    parameters:
+      - $ref: "#/components/parameters/name"
+    post:
+      operationId: controlDesktop
+      summary: Take or give back control of the desktop
+      description: Needs a viewer connected (409 otherwise). While a person has control, agents should pause their browser automation.
+      tags: [sandboxes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [human_control]
+              properties:
+                human_control:
+                  type: boolean
+      responses:
+        "200":
+          $ref: "#/components/responses/Desktop"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}/desktop/ws:
+    parameters:
+      - $ref: "#/components/parameters/name"
+    get:
+      operationId: viewDesktop
+      summary: Connect a viewer to the desktop (WebSocket)
+      description: Upgrades to a WebSocket carrying the desktop's RFB (VNC) stream. One viewer at a time; another answers 409.
+      tags: [streams, sandboxes]
+      responses:
+        "101":
+          description: Switching to the WebSocket.
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/sandboxes/{name}/desktop/{path}:
+    parameters:
+      - $ref: "#/components/parameters/name"
+      - name: path
+        in: path
+        required: true
+        description: The viewer's page is at desktop/, its assets below it.
+        schema:
+          type: string
+    get:
+      operationId: desktopViewer
+      summary: Load the desktop viewer
+      tags: [sandboxes]
+      x-cli: [boxpool desktop]
+      responses:
+        "200":
+          description: A page or asset of the viewer.
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/ports/{name}/{port}/{path}:
+    summary: A port in the sandbox
+    description: Requests are sent on to the port in the sandbox, with the rest of the path, and its answers come back unchanged.
+    parameters:
+      - $ref: "#/components/parameters/name"
+      - name: port
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 65535
+      - name: path
+        in: path
+        required: true
+        description: The rest of the path, which may contain slashes.
+        schema:
+          type: string
+    get:
+      operationId: getPort
+      summary: Send a GET to a port in the sandbox
+      tags: [sandboxes]
+      responses:
+        default:
+          $ref: "#/components/responses/Port"
+    post:
+      operationId: postPort
+      summary: Send a POST to a port in the sandbox
+      tags: [sandboxes]
+      responses:
+        default:
+          $ref: "#/components/responses/Port"
+    put:
+      operationId: putPort
+      summary: Send a PUT to a port in the sandbox
+      tags: [sandboxes]
+      responses:
+        default:
+          $ref: "#/components/responses/Port"
+    patch:
+      operationId: patchPort
+      summary: Send a PATCH to a port in the sandbox
+      tags: [sandboxes]
+      responses:
+        default:
+          $ref: "#/components/responses/Port"
+    delete:
+      operationId: deletePort
+      summary: Send a DELETE to a port in the sandbox
+      tags: [sandboxes]
+      responses:
+        default:
+          $ref: "#/components/responses/Port"
+  /v1/snapshots:
+    get:
+      operationId: listSnapshots
+      summary: List snapshots, oldest first
+      tags: [snapshots]
+      x-cli: [boxpool snapshot]
+      responses:
+        "200":
+          description: The snapshots.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Snapshot"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/snapshots/{name}:
+    parameters:
+      - $ref: "#/components/parameters/name"
+    delete:
+      operationId: removeSnapshot
+      summary: Delete a snapshot
+      description: Sandboxes started from it keep their own copy. Returns the snapshot as it was.
+      tags: [snapshots]
+      x-cli: [boxpool snapshot]
+      responses:
+        "200":
+          description: The snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Snapshot"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/exposes:
+    get:
+      operationId: listExposes
+      summary: List exposed ports
+      tags: [exposes]
+      x-cli: [boxpool expose]
+      responses:
+        "200":
+          description: The exposed ports.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Expose"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: expose
+      summary: Give a sandbox port an HTTPS URL
+      description: On the head, behind tailscale serve. Unless public, the URL in the answer carries a token, which opening it swaps for a cookie.
+      tags: [exposes]
+      x-cli: [boxpool expose, boxpool desktop]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExposeRequest"
+      responses:
+        "201":
+          description: The exposed port.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Expose"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/exposes/check:
+    get:
+      operationId: checkExpose
+      summary: Check that the head can serve HTTPS URLs
+      description: Answers 502 when tailscale serve is not ready.
+      tags: [exposes]
+      x-cli: [boxpool expose]
+      responses:
+        "200":
+          description: The host name URLs get.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hostname]
+                properties:
+                  hostname:
+                    type: string
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/exposes/{sandbox}/{port}:
+    parameters:
+      - name: sandbox
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Name"
+      - name: port
+        in: path
+        required: true
+        description: The sandbox port; 0 is the desktop.
+        schema:
+          type: integer
+    delete:
+      operationId: unexpose
+      summary: Close an exposed port's URL
+      description: Revokes its token too. Returns the exposed port as it was.
+      tags: [exposes]
+      x-cli: [boxpool expose, boxpool desktop]
+      responses:
+        "200":
+          description: The exposed port.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Expose"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/tokens:
+    post:
+      operationId: createJoinToken
+      summary: Create a single-use join token
+      description: Names this machine as the head, creating the pool's CA first if there is none.
+      tags: [tokens, pool]
+      x-cli: [boxpool token]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ttl_ns:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  description: How long the token is valid; 0 means an hour.
+                addr:
+                  type: string
+                  description: The head's address for nodes, host:port; by default this machine's host name and port 7443.
+      responses:
+        "201":
+          description: The token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expires_at]
+                properties:
+                  token:
+                    type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/tokens/{hash}:
+    parameters:
+      - name: hash
+        in: path
+        required: true
+        description: The hex SHA-256 of the token's secret.
+        schema:
+          type: string
+    delete:
+      operationId: revokeJoinToken
+      summary: Revoke a join token
+      tags: [tokens, pool]
+      x-cli: [boxpool token]
+      responses:
+        "204":
+          description: Revoked.
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/access-tokens:
+    get:
+      operationId: listAccessTokens
+      summary: List access tokens, without their secrets
+      tags: [tokens]
+      x-cli: [boxpool token]
+      responses:
+        "200":
+          description: The tokens.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AccessToken"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createAccessToken
+      summary: Create an access token
+      description: The answer is the only one that includes the token.
+      tags: [tokens]
+      x-cli: [boxpool token]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope]
+              properties:
+                scope:
+                  $ref: "#/components/schemas/Scope"
+                sandbox:
+                  $ref: "#/components/schemas/Name"
+                  description: The only sandbox the token reaches.
+                ttl_ns:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  description: How long the token is valid; 0 means it never expires.
+      responses:
+        "201":
+          description: The token, with its secret.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessToken"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/access-tokens/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      operationId: revokeAccessToken
+      summary: Revoke an access token
+      description: Requests still running with it are cancelled within seconds.
+      tags: [tokens]
+      x-cli: [boxpool token]
+      responses:
+        "204":
+          description: Revoked.
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/nodes:
+    get:
+      operationId: listNodes
+      summary: List the pool's machines
+      description: The head first, then its nodes.
+      tags: [pool]
+      x-cli: [boxpool ls, boxpool join]
+      responses:
+        "200":
+          description: The machines.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Node"
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/pool/join:
+    post:
+      operationId: joinPool
+      summary: Join this machine to the pool a join token names
+      tags: [pool]
+      x-cli: [boxpool join]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+      responses:
+        "200":
+          description: Joined.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, head]
+                properties:
+                  id:
+                    type: string
+                    description: This machine's node ID in the pool.
+                  head:
+                    type: string
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/pool/promote:
+    post:
+      operationId: promote
+      summary: Make this replica the pool's head
+      description: For a pool whose head is gone, from this machine's replica of its state.
+      tags: [pool]
+      x-cli: [boxpool promote]
+      responses:
+        "200":
+          description: This machine is the head.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [head]
+                properties:
+                  head:
+                    type: string
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/pool/replica:
+    post:
+      operationId: becomeReplica
+      summary: Become a replica of the head's state (internal)
+      description: The head sends this to a node through the node's tunnel, with the pool's CA and its key.
+      tags: [pool]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ca, key, addr, admitter]
+              properties:
+                ca:
+                  type: string
+                  contentEncoding: base64
+                  description: The head CA certificate, DER.
+                key:
+                  type: string
+                  contentEncoding: base64
+                  description: The head CA's key, PKCS 8.
+                addr:
+                  type: string
+                  description: This node's address as the head reaches it.
+                admitter:
+                  type: string
+                  description: The head's node ID.
+      responses:
+        "204":
+          description: This machine is a replica.
+        default:
+          $ref: "#/components/responses/Error"
+  /v1/labels:
+    put:
+      operationId: setLabels
+      summary: Replace this machine's labels
+      description: Creates with a node field go to machines with that label. The next heartbeat tells the head.
+      tags: [pool]
+      x-cli: [boxpool node]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Labels"
+      responses:
+        "200":
+          description: The labels as stored, sorted, without repeats.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Labels"
+        default:
+          $ref: "#/components/responses/Error"
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      description: An access token, on a head's pool port. The unix socket needs none.
+  parameters:
+    name:
+      name: name
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Name"
+    follow:
+      name: follow
+      in: query
+      description: Keep the answer open and stream new lines as they come.
+      schema:
+        type: boolean
+        default: false
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Sandbox:
+      description: The sandbox.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Sandbox"
+    Desktop:
+      description: The desktop.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Desktop"
+    Log:
+      description: The log, as plain text.
+      content:
+        text/plain:
+          schema:
+            type: string
+    Port:
+      description: The sandbox's answer, unchanged; or an Error, such as 502 when the sandbox is not running.
+  schemas:
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    Name:
+      type: string
+      pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+      description: 1 to 63 lower-case letters, digits and hyphens, starting with a letter or digit.
+    State:
+      type: string
+      enum: [running, stopped, paused, creating, missing, unreachable]
+      description: |
+        creating: the head sent the create to that node, and neither the
+        node's answer nor its next report has replaced it yet. missing:
+        this machine has a record of the sandbox but its
+        backend has none, as after deleting its container by hand; removing
+        it deletes the record. unreachable: its node misses heartbeats.
+    Sandbox:
+      type: object
+      required: [id, name, backend, state, cpu, mem_mb, disk_gb, created_at]
+      properties:
+        id:
+          type: string
+          description: Empty while creating.
+        name:
+          $ref: "#/components/schemas/Name"
+        backend:
+          type: string
+          enum: [firecracker, vz, docker, ""]
+          description: Empty while creating.
+        state:
+          $ref: "#/components/schemas/State"
+        cpu:
+          type: integer
+        mem_mb:
+          type: integer
+        disk_gb:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        restart:
+          type: string
+          enum: [always]
+          description: Set when the daemon boots the sandbox again after a host reboot.
+        warning:
+          type: string
+          description: Why a stop, pause or removal may have lost data.
+        node:
+          type: string
+          description: On a head, the node a sandbox of another node is on.
+        os:
+          type: string
+          description: The OS of the machine the sandbox is on.
+    CreateRequest:
+      type: object
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+        image:
+          type: string
+          enum: [base, desktop]
+          default: base
+        cpu:
+          type: integer
+          minimum: 0
+          description: 0 means 2.
+        mem_mb:
+          type: integer
+          minimum: 0
+          description: 0 means 2048.
+        disk_gb:
+          type: integer
+          minimum: 0
+          description: 0 means 10, or the snapshot's size.
+        restart:
+          type: string
+          enum: [always, "no"]
+          default: "no"
+          description: always boots the sandbox again when the daemon starts and finds it stopped though it was running, as after a host reboot.
+        from:
+          type: string
+          description: A snapshot to copy the new sandbox's disk from, on the machine that serves the request. Not with image.
+        os:
+          type: string
+          description: On a head, the OS of the node to use (linux, darwin or macos).
+        arch:
+          type: string
+          description: On a head, the architecture of the node to use (amd64 or arm64).
+        node:
+          type: string
+          description: On a head, a label the node to use must have.
+    Event:
+      type: object
+      required: [type, sandbox]
+      properties:
+        type:
+          type: string
+          enum: [added, state, removed]
+          description: added for a sandbox that is new or existed when the stream opened, state when its state changed, removed when it is gone.
+        sandbox:
+          $ref: "#/components/schemas/Sandbox"
+    Snapshot:
+      type: object
+      required: [id, name, backend, sandbox, disk_gb, created_at]
+      properties:
+        id:
+          type: string
+        name:
+          $ref: "#/components/schemas/Name"
+        backend:
+          type: string
+          description: New sandboxes start from it only on this backend.
+        sandbox:
+          type: string
+          description: The name of the sandbox it was taken from.
+        disk_gb:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        warning:
+          type: string
+          description: Set when the sandbox did not shut down cleanly for the copy, so the snapshot may be inconsistent.
+    Info:
+      type: object
+      required: [version, os, arch, state_dir, backend, pid]
+      properties:
+        version:
+          type: string
+        os:
+          type: string
+        arch:
+          type: string
+        state_dir:
+          type: string
+        backend:
+          type: string
+          description: Empty when this machine cannot run sandboxes.
+        pid:
+          type: integer
+        warning:
+          type: string
+          description: About the backend, such as a fallback with weaker isolation.
+        allow_sleep:
+          type: boolean
+    Desktop:
+      type: object
+      required: [display, vnc, human_control]
+      properties:
+        display:
+          type: string
+        vnc:
+          type: string
+          description: The private RFB endpoint in the sandbox.
+        human_control:
+          type: boolean
+          description: A person has control; agents should pause their browser automation.
+    ExposeRequest:
+      type: object
+      required: [sandbox, port]
+      properties:
+        sandbox:
+          $ref: "#/components/schemas/Name"
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        public:
+          type: boolean
+          description: Serve the URL without a token.
+        desktop:
+          type: boolean
+          description: Expose the sandbox's desktop viewer instead of a port.
+    Expose:
+      type: object
+      required: [sandbox, port, url, created_at]
+      properties:
+        sandbox:
+          type: string
+        port:
+          type: integer
+          description: 0 is the desktop.
+        public:
+          type: boolean
+        url:
+          type: string
+          description: Carries the token only in the answer to the create.
+        token_id:
+          type: string
+          description: Revoking this access token closes the URL.
+        created_at:
+          type: string
+          format: date-time
+    Scope:
+      type: string
+      enum: [cli, api, expose]
+      description: cli and api reach sandboxes, snapshots, the node list and the events stream, but not tokens, the pool or labels. expose only opens the URLs exposes make.
+    AccessToken:
+      type: object
+      required: [id, scope, created_at]
+      properties:
+        id:
+          type: string
+        token:
+          type: string
+          description: The secret, only in the answer to the create.
+        scope:
+          $ref: "#/components/schemas/Scope"
+        sandbox:
+          type: string
+          description: The only sandbox the token reaches.
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        last_used:
+          type: string
+          format: date-time
+    AuditEvent:
+      type: object
+      required: [id, time, token_id, action, target]
+      properties:
+        id:
+          type: integer
+          format: int64
+        time:
+          type: string
+          format: date-time
+        token_id:
+          type: string
+          description: The access token that made the change, or local.
+        action:
+          type: string
+          description: Such as sandbox.create, sandbox.rm or token.revoke.
+        target:
+          type: string
+    Node:
+      type: object
+      required: [name, role, os, arch, state, labels, cpu, mem_mb]
+      properties:
+        id:
+          type: string
+          description: Empty for the head.
+        name:
+          type: string
+        role:
+          type: string
+          enum: [head, node]
+        os:
+          type: string
+        arch:
+          type: string
+        joined_at:
+          type: string
+          format: date-time
+        state:
+          type: string
+          enum: [ready, unreachable]
+        labels:
+          type: array
+          items:
+            type: string
+        cpu:
+          type: integer
+          description: CPUs free for new sandboxes, as last reported.
+        mem_mb:
+          type: integer
+          format: int64
+          description: Memory free for new sandboxes, as last reported.
+        seen_at:
+          type: string
+          format: date-time
+        total_cpu:
+          type: integer
+        total_mem_mb:
+          type: integer
+          format: int64
+        warning:
+          type: string
+    Labels:
+      type: object
+      required: [labels]
+      properties:
+        labels:
+          type: array
+          items:
+            type: string
+            pattern: "^[a-z0-9][a-z0-9._-]{0,62}$"

@@ -11,6 +11,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
 
 	"boxpool.run/boxpool/internal/backend"
 )
@@ -314,4 +317,39 @@ func TestPauseFallbackUnclean(t *testing.T) {
 	if rec, _ := st.Get(context.Background(), sb.ID); rec.State != backend.StateStopped {
 		t.Errorf("record after pause = %s", rec.State)
 	}
+}
+
+// TestEvents checks the events stream: it opens with the sandboxes that
+// exist, then reports each state change, new sandbox and removal once.
+func TestEvents(t *testing.T) {
+	old := eventPoll
+	eventPoll = 10 * time.Millisecond
+	t.Cleanup(func() { eventPoll = old })
+	srv, _ := newAPI(t)
+	post(t, srv, `{"name":"a"}`)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	next := func(want string) {
+		t.Helper()
+		_, b, err := c.Read(ctx)
+		var e Event
+		if err == nil {
+			err = json.Unmarshal(b, &e)
+		}
+		if got := e.Type + " " + e.Sandbox.Name + " " + string(e.Sandbox.State); err != nil || got != want {
+			t.Fatalf("event = %s, %v; want %s", b, err, want)
+		}
+	}
+	next("added a running")
+	call(t, srv, "POST", "/v1/sandboxes/a/stop")
+	next("state a stopped")
+	post(t, srv, `{"name":"b"}`)
+	next("added b running")
+	call(t, srv, "DELETE", "/v1/sandboxes/a")
+	next("removed a stopped")
 }

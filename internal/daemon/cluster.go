@@ -40,6 +40,11 @@ var (
 // replaces them.
 const StateUnreachable backend.State = "unreachable"
 
+// StateCreating is the state the head lists a sandbox in from when it
+// sends the create to a node until the node's answer or next report
+// replaces it.
+const StateCreating backend.State = "creating"
+
 // Report is the body of a node's heartbeat, POST /v1/heartbeat on the head.
 // CPUs and MemoryMB are what a new sandbox could have, after the host
 // reserve and existing sandboxes.
@@ -456,6 +461,17 @@ func (s *server) place(h http.HandlerFunc) http.HandlerFunc {
 			h(w, r)
 			return
 		}
+		if validName(req.Name) { // c refuses other names
+			// Reserve the name on c, so that a retry after a lost answer
+			// goes to c, whose create is idempotent, and never creates the
+			// sandbox again elsewhere. c's next heartbeat replaces it.
+			// shortcut: a heartbeat c sent just before can drop it until the next one; keep reservations across heartbeats if that matters.
+			res := Sandbox{Name: req.Name, State: StateCreating, CPUs: spec.CPUs, MemoryMB: spec.MemoryMB, DiskGB: spec.DiskGB, CreatedAt: time.Now().UTC()}
+			if err := s.recordSandbox(ctx, c.ID, res, false); err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+		}
 		s.forward(w, r, c)
 	}
 }
@@ -547,7 +563,13 @@ func (s *server) track(resp *http.Response, id string) error {
 	if json.Unmarshal(b, &sb) != nil || sb.ID == "" {
 		return nil
 	}
-	ctx := context.WithoutCancel(r.Context())
+	return s.recordSandbox(context.WithoutCancel(r.Context()), id, sb, r.Method == http.MethodDelete)
+}
+
+// recordSandbox puts sb in node id's report as the head keeps it, or takes
+// it out if gone, with the node's free resources to match. A node has one
+// sandbox by a name, which also matches a reservation of that name.
+func (s *server) recordSandbox(ctx context.Context, id string, sb Sandbox, gone bool) error {
 	s.reportMu.Lock()
 	defer s.reportMu.Unlock()
 	members, err := s.members(ctx)
@@ -559,13 +581,13 @@ func (s *server) track(resp *http.Response, id string) error {
 		return nil
 	}
 	m := members[i]
-	j := slices.IndexFunc(m.Sandboxes, func(old Sandbox) bool { return old.ID == sb.ID })
+	j := slices.IndexFunc(m.Sandboxes, func(old Sandbox) bool { return old.Name == sb.Name })
 	switch {
-	case r.Method == http.MethodDelete && j >= 0:
+	case gone && j >= 0:
 		m.CPUs += m.Sandboxes[j].CPUs
 		m.MemoryMB += int64(m.Sandboxes[j].MemoryMB)
 		m.Sandboxes = slices.Delete(m.Sandboxes, j, j+1)
-	case r.Method == http.MethodDelete:
+	case gone:
 	case j >= 0:
 		m.Sandboxes[j] = sb
 	default:
