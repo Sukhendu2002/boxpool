@@ -90,7 +90,15 @@ sandbox's own directory (Docker), never over the network.
 | Outbound IPv4 | NAT, when the daemon runs as root | NAT | None: no network device | NAT |
 | Sandbox to sandbox | Dropped by the host | Not forwarded by the host | None | Dropped by Docker's rules |
 | Sandbox to the host's services | Dropped by the host | Dropped by the host, except gateway DHCP/DNS | None | Dropped by the host; embedded DNS exception below |
+| Sandbox to cloud metadata (link-local `169.254.0.0/16`) | Dropped by the host, except DNS on port 53 | Dropped by the host packet bridge | None | Dropped by the host, except DNS on port 53 |
 | Who enforces it | nftables on the host, needs root | Host packet bridge and macOS | No network | Host nftables and Docker Engine; needs root |
+
+Cloud instance metadata services (AWS, GCP, Azure and Oracle all use
+`169.254.169.254`) can hand out the host's identity credentials, so
+sandboxes cannot reach link-local IPv4 addresses. On Linux the one exception
+is TCP/UDP port 53, because Oracle, GCP and AWS serve the VPC resolver from
+the same range; metadata is served over HTTP and stays blocked. Azure's
+`168.63.129.16` platform endpoint is not link-local and is not blocked.
 
 ### Linux (Firecracker)
 

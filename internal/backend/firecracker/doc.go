@@ -65,7 +65,8 @@
 // traffic out of the outbound interface, forwards only that and its
 // replies, and drops packets from taps to the host itself (127.0.0.1-bound
 // services are unreachable anyway; this covers its LAN, Docker and VPN
-// addresses), to other taps and with a source address not routed through
+// addresses), to other taps, to link-local 169.254.0.0/16 (cloud metadata)
+// except port 53 (cloud DNS), and with a source address not routed through
 // their tap. IPv6 from taps is dropped. Start enables IPv4 forwarding if it
 // is off, and leaves it on. A drop in any table is final, but an accept is
 // not: if an iptables FORWARD chain has policy DROP, as Docker and ufw set

@@ -46,6 +46,8 @@ table inet boxpool {
 	chain prerouting {
 		type filter hook prerouting priority raw; policy accept;
 		iifname "bp-*" fib saddr . iif oif missing drop comment "source address not routed through this tap"
+		iifname "bp-*" ip daddr 169.254.0.0/16 meta l4proto != { tcp, udp } drop comment "cloud metadata"
+		iifname "bp-*" ip daddr 169.254.0.0/16 th dport != 53 drop comment "cloud metadata; cloud DNS shares it"
 	}
 	chain input {
 		type filter hook input priority filter; policy accept;
