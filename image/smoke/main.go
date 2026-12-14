@@ -122,6 +122,10 @@ test "$(cat /etc/boxpool-image)" = "$EXPECTED_VERSION"
 claude --version
 codex --version
 gemini --version
+git --version
+curl --version
+python3 --version
+ssh -V
 touch /tmp/image-smoke /var/tmp/image-smoke /run/boxpool/image-smoke
 rm /tmp/image-smoke /var/tmp/image-smoke /run/boxpool/image-smoke
 sh -c 'sleep 0.2 </dev/null >/dev/null 2>&1 & echo $! > /tmp/image-orphan.pid'
@@ -143,7 +147,7 @@ echo image-smoke-ok
 	if err := checkTCP(ctx, c, func(ctx context.Context) (net.Conn, error) { return dial(ctx, socket) }); err != nil {
 		return err
 	}
-	fmt.Println("guest exec, PTY, agent CLIs, device links, mounts, metadata, writable directories, orphan reaping and port discovery: OK")
+	fmt.Println("guest exec, PTY, agent CLIs, developer tools, device links, mounts, metadata, writable directories, orphan reaping and port discovery: OK")
 	return nil
 }
 
