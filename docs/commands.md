@@ -46,6 +46,7 @@ Commands:
   resume    resume a paused sandbox
   rm        delete a sandbox and free its resources
   snapshot  save a sandbox's disk for boxpool sh --from; snapshot ls, rm
+  secret    on the head: store a secret for boxpool sh --secret; secret ls, rm
   desktop   on the head: open an authenticated desktop viewer with takeover
   expose    on the head: an HTTPS URL for a sandbox port; expose ls, rm, check
 ```
@@ -237,6 +238,8 @@ Flags:
         on a head, put a new sandbox on a node with this OS: linux or macos
   -restart string
         restart policy of a new sandbox: always boots it again if the daemon starts and finds it stopped, as after a host reboot (default "no")
+  -secret NAME
+        put a secret in the sandbox: NAME as an environment variable, or NAME:file=PATH as a file in /run/secrets, in memory; repeatable
   -timing
         print the time from the command's start to the shell's first output
 ```
@@ -440,6 +443,22 @@ refused.
 Flags:
   -json
         print a JSON array instead of a table
+```
+
+## secret
+
+```text
+Usage:
+  boxpool secret set <name>
+  boxpool secret ls [--json]
+  boxpool secret rm <name>
+
+Stores secrets such as API keys on the head, encrypted, and lists or deletes
+them; ls never prints values. set reads the value from stdin, without echo
+from a terminal, and drops a final newline. boxpool sh --secret <name> puts
+a secret in a sandbox's environment, and --secret <name>:file=<path> in a
+file in /run/secrets, in memory: never on the sandbox's disk or in its
+snapshots.
 ```
 
 ## desktop

@@ -119,19 +119,24 @@ type JoinToken struct {
 }
 
 // PoolState is the head's state that raft replicates: the pool's nodes,
-// with their last reports, and its unused join tokens.
+// with their last reports, its unused join tokens and its secrets, sealed.
 type PoolState struct {
-	Nodes  []Node
-	Tokens []JoinToken
+	Nodes   []Node
+	Tokens  []JoinToken
+	Secrets []Secret
 }
 
-// PoolState returns the nodes and unused join tokens.
+// PoolState returns the nodes, unused join tokens and secrets.
 func (s *Store) PoolState(ctx context.Context) (PoolState, error) {
 	nodes, err := s.ListNodes(ctx)
 	if err != nil {
 		return PoolState{}, err
 	}
-	state := PoolState{Nodes: nodes}
+	secrets, err := s.ListSecrets(ctx)
+	if err != nil {
+		return PoolState{}, err
+	}
+	state := PoolState{Nodes: nodes, Secrets: secrets}
 	rows, err := s.db.QueryContext(ctx, `SELECT hash, expires_at FROM join_tokens ORDER BY hash`)
 	if err != nil {
 		return PoolState{}, err
@@ -151,15 +156,21 @@ func (s *Store) PoolState(ctx context.Context) (PoolState, error) {
 	return state, rows.Err()
 }
 
-// SetPoolState replaces the nodes and join tokens with state's.
+// SetPoolState replaces the nodes, join tokens and secrets with state's.
 func (s *Store) SetPoolState(ctx context.Context, state PoolState) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes; DELETE FROM join_tokens`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes; DELETE FROM join_tokens; DELETE FROM secrets`); err != nil {
 		return err
+	}
+	for _, sec := range state.Secrets {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO secrets (name, value, updated_at) VALUES (?, ?, ?)`,
+			sec.Name, sec.Value, sec.UpdatedAt.UTC().Format(timeFormat)); err != nil {
+			return err
+		}
 	}
 	for _, n := range state.Nodes {
 		var seen string

@@ -62,7 +62,7 @@ func execCmd(args []string) int {
 		return execFailed
 	}
 	if *tty {
-		code, err := attach(ctx, c, name, argv, os.Stdin, os.Stdout, os.Stderr, time.Time{}, false)
+		code, err := attach(ctx, c, name, argv, nil, os.Stdin, os.Stdout, os.Stderr, time.Time{}, false)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "boxpool exec: %v\n", err)
 			return execFailed

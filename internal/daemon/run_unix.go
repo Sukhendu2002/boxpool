@@ -17,6 +17,7 @@ import (
 
 	"boxpool.run/boxpool/internal/auth"
 	"boxpool.run/boxpool/internal/store"
+	"boxpool.run/boxpool/internal/vault"
 )
 
 // shutdownTimeout is the HTTP shutdown grace period and the delay before
@@ -60,6 +61,7 @@ func Run(ctx context.Context, dir string, info Info) (err error) {
 	}
 
 	s := newServer(info, st, d)
+	s.keys = vault.Default
 	s.logShutdown = ctx
 	defer func() {
 		if s.releaseSleep != nil {

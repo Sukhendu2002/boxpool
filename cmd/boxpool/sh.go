@@ -53,8 +53,16 @@ func sh(args []string) int {
 	arch := fs.String("arch", "", "on a head, put a new sandbox on a node with this architecture: amd64 or arm64")
 	node := fs.String("node", "", "on a head, put a new sandbox on a node with this label (see boxpool node label)")
 	timing := fs.Bool("timing", false, "print the time from the command's start to the shell's first output")
+	var secrets repeated
+	fs.Var(&secrets, "secret", "put a secret in the sandbox: `NAME` as an environment variable, or NAME:file=PATH as a file in "+client.SecretDir+", in memory; repeatable")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	for _, spec := range secrets {
+		if _, _, err := parseSecret(spec); err != nil {
+			fmt.Fprintf(os.Stderr, "boxpool sh: %v\n", err)
+			return 2
+		}
 	}
 	req := daemon.CreateRequest{Name: *name, Image: *image, CPUs: *cpu, Restart: *restart, From: *from, OS: *osName, Arch: *arch, Node: *node}
 	var err error
@@ -108,13 +116,25 @@ func sh(args []string) int {
 	if info.Warning != "" {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", info.Warning)
 	}
+	// Before the sandbox, so that a missing secret does not leave one.
+	env, files, err := fetchSecrets(ctx, c, secrets)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "boxpool sh: %v\n", err)
+		return 1
+	}
 	sb, err := c.CreateSandbox(ctx, req)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "boxpool sh: %v\n", err)
 		return 1
 	}
 	fmt.Fprintf(os.Stderr, "sandbox %s (%s)\n", sb.Name, sb.Backend)
-	code, err := attach(ctx, c, sb.Name, argv, os.Stdin, os.Stdout, os.Stderr, start, *timing)
+	for file, value := range files {
+		if err := c.WriteSecretFile(ctx, sb.Name, file, value); err != nil {
+			fmt.Fprintf(os.Stderr, "boxpool sh: %v\n", err)
+			return 1
+		}
+	}
+	code, err := attach(ctx, c, sb.Name, argv, env, os.Stdin, os.Stdout, os.Stderr, start, *timing)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "boxpool sh: %v\n", err)
 		return 1
@@ -123,17 +143,17 @@ func sh(args []string) int {
 	return code
 }
 
-// attach runs argv in the sandbox on in's terminal, in raw mode, until it
-// exits, and returns its exit code. The terminal is restored on every
-// return and on panic.
-func attach(ctx context.Context, c *client.Client, name string, argv []string, in *os.File, out, errOut io.Writer, start time.Time, timing bool) (int, error) {
+// attach runs argv in the sandbox, with env added to its environment, on
+// in's terminal, in raw mode, until it exits, and returns its exit code.
+// The terminal is restored on every return and on panic.
+func attach(ctx context.Context, c *client.Client, name string, argv, env []string, in *os.File, out, errOut io.Writer, start time.Time, timing bool) (int, error) {
 	fd := int(in.Fd())
 	cols, rows, err := term.GetSize(fd)
 	if err != nil {
 		return 0, err
 	}
 	req := agent.ExecRequest{Argv: argv, TTY: true, Rows: uint16(rows), Cols: uint16(cols),
-		Env: []string{"TERM=" + cmp.Or(os.Getenv("TERM"), "xterm-256color")}}
+		Env: append([]string{"TERM=" + cmp.Or(os.Getenv("TERM"), "xterm-256color")}, env...)}
 	if timing {
 		out = &firstWrite{w: out, f: func() {
 			fmt.Fprintf(errOut, "time to prompt: %v\r\n", time.Since(start).Round(time.Millisecond))
