@@ -106,7 +106,9 @@ Foreground runs also write `daemon.log` in the state directory.
 1. On the head, confirm `ls --nodes` works locally and inspect
    `logs --daemon`. If another program owns TCP 7443, the daemon can be
    healthy locally while its pool listener is disabled; free the port and
-   restart the service.
+   restart the service. A head opens 7443 only after its first join or
+   `cli`/`api` access token, so `ss -ltn` showing nothing on a fresh head is
+   expected.
 2. From the worker, check reachability with `nc -vz HEAD_IP 7443` if netcat
    is installed. Substitute the actual head IP. Allow TCP 7443 **between
    pool peers**, including replicas, in host firewalls and tailnet policy.

@@ -189,6 +189,7 @@ type server struct {
 	preventSleep func() (func() error, error) // set before serving
 	releaseSleep func() error                 // guarded by mu
 	poolAddr     string                       // where servePool listens
+	poolOnDemand bool                         // Run sets it: a new join, cli or api token opens the pool port
 	stopPool     func()                       // stops servePool's server; guarded by poolMu
 	poolTLS      atomic.Pointer[tls.Config]   // the pool port's, from the head CA
 	api          http.Handler                 // the local API as Run serves it, set before servePool
@@ -307,6 +308,10 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request) {
 	s.poolMu.Lock()
 	defer s.poolMu.Unlock()
 	if !s.notJoined(w, "create join tokens on the head") {
+		return
+	}
+	if err := s.openPool(); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
 	ca, _, err := auth.LoadOrCreateCA(s.info.StateDir)

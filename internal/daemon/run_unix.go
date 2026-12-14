@@ -157,9 +157,15 @@ func Run(ctx context.Context, dir string, info Info) (err error) {
 	}
 	defer s.closePool()
 	// Other machines joining is optional: a busy port must not stop the
-	// daemon serving this machine.
+	// daemon serving this machine. A head opens the port only once pooling
+	// or remote access is in use, and otherwise when it issues a token.
+	s.poolOnDemand = true
 	if head, err := auth.Head(dir); err != nil || head == "" || s.raft.Load() != nil {
+		var use bool
 		if err == nil {
+			use, err = s.poolInUse(ctx)
+		}
+		if use {
 			err = s.servePool()
 		}
 		if err != nil {

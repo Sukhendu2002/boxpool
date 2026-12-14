@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -362,5 +363,75 @@ func TestPoolRoleTransition(t *testing.T) {
 	}
 	if err := s.st.UseJoinToken(context.Background(), parsed.Hash(), time.Now()); err != nil {
 		t.Errorf("rejected registrations consumed the old token: %v", err)
+	}
+}
+
+func TestPoolInUse(t *testing.T) {
+	ctx := context.Background()
+	hour := time.Now().Add(time.Hour)
+	for _, tc := range []struct {
+		name string
+		add  func(*store.Store) error
+		want bool
+	}{
+		{"fresh", func(*store.Store) error { return nil }, false},
+		{"expired join token", func(st *store.Store) error {
+			return st.CreateJoinToken(ctx, "old", time.Now().Add(-time.Minute))
+		}, false},
+		{"expose token", func(st *store.Store) error {
+			return st.CreateAccessToken(ctx, store.AccessToken{Hash: strings.Repeat("e", 64), Scope: "expose", CreatedAt: time.Now()})
+		}, false},
+		{"expired cli token", func(st *store.Store) error {
+			return st.CreateAccessToken(ctx, store.AccessToken{Hash: strings.Repeat("c", 64), Scope: "cli", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(-time.Minute)})
+		}, false},
+		{"join token", func(st *store.Store) error { return st.CreateJoinToken(ctx, "new", hour) }, true},
+		{"cli token", func(st *store.Store) error {
+			return st.CreateAccessToken(ctx, store.AccessToken{Hash: strings.Repeat("c", 64), Scope: "cli", CreatedAt: time.Now()})
+		}, true},
+		{"node", func(st *store.Store) error {
+			_, err := st.CreateNode(ctx, store.Node{Name: "worker", OS: "linux", Arch: "arm64"})
+			return err
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, s := machine(t, "linux")
+			if err := tc.add(s.st); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.poolInUse(ctx)
+			if err != nil || got != tc.want {
+				t.Fatalf("poolInUse = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestTokenOpensPoolPort(t *testing.T) {
+	local, s := machine(t, "linux")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.poolAddr = l.Addr().String()
+	l.Close()
+	s.poolOnDemand = true
+	listening := func() bool {
+		c, err := net.DialTimeout("tcp", s.poolAddr, time.Second)
+		if err == nil {
+			c.Close()
+		}
+		return err == nil
+	}
+	if code, body := send(t, local, "POST", "/v1/access-tokens", `{"scope":"expose"}`); code != http.StatusCreated {
+		t.Fatalf("create expose token = %d %s", code, body)
+	}
+	if listening() {
+		t.Fatal("an expose token opened the pool port")
+	}
+	if code, body := send(t, local, "POST", "/v1/tokens", `{"addr":"`+s.poolAddr+`"}`); code != http.StatusCreated {
+		t.Fatalf("create join token = %d %s", code, body)
+	}
+	if !listening() {
+		t.Fatal("a join token did not open the pool port")
 	}
 }
