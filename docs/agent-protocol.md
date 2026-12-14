@@ -253,10 +253,17 @@ the README.
 
 ### `PUT /v1/files?path=DEST`
 
-Extracts the request-body tar **into the existing directory** `DEST`;
-returns `204 No Content`. It does not rename the archive root to `DEST`.
-For example, a tar with `project/run.sh` sent to `/work` creates
-`/work/project/run.sh`. A tar containing only `run.sh` creates `/work/run.sh`.
+Extracts the request-body tar **into** `DEST` if it is an existing
+directory; returns `204 No Content`. For example, a tar with
+`project/run.sh` sent to `/work` creates `/work/project/run.sh`. A tar
+containing only `run.sh` creates `/work/run.sh`.
+
+Otherwise, as `cp` does, the archive's single top entry is renamed to the
+base name of `DEST` and extracted into its parent, which must be an existing
+directory. A tar with `project/run.sh` sent to an absent `/work/app`
+creates `/work/app/run.sh`, and a tar of one file sent to an existing file
+replaces it. `DEST` must not end in `/`, and an archive with more than one
+top entry, or none, is rejected.
 Missing parent directories within the archive are created. Existing regular
 files and symlinks at file-entry destinations are replaced; existing
 directories are merged. Conflicts between directories and other entry types
@@ -288,10 +295,11 @@ The file and ports endpoints return `application/json` errors:
 {"message":"entry \"../escape\": path escapes destination"}
 ```
 
-- `400 Bad Request`: absent/empty `path`, non-directory upload destination,
-  invalid tar, rejected entry or extraction failure. Archive errors name the
+- `400 Bad Request`: absent/empty `path`, invalid tar, rejected entry or
+  extraction failure. Archive errors name the
   entry; an unreadable header names the preceding entry or `<header>`.
-- `404 Not Found`: source path or destination directory does not exist.
+- `404 Not Found`: source path, or the upload destination directory (or the
+  parent of a new destination), does not exist.
 - `500 Internal Server Error`: other failures looking up a path or reading
   listening ports (including an unsupported operating system).
 

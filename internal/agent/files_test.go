@@ -430,7 +430,7 @@ func TestUploadBadTarAndPartialWrites(t *testing.T) {
 
 func TestFilesHTTPErrors(t *testing.T) {
 	c := serve(t)
-	missing := filepath.Join(t.TempDir(), "missing")
+	missing := filepath.Join(t.TempDir(), "missing", "file")
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
 		for _, p := range []string{"", missing} {
 			req, err := http.NewRequestWithContext(testContext(t), method, "http://agent/v1/files?path="+url.QueryEscape(p), nil)
@@ -456,12 +456,48 @@ func TestFilesHTTPErrors(t *testing.T) {
 	if _, err := c.Download(context.Background(), missing); err == nil || !strings.Contains(err.Error(), "404 Not Found") {
 		t.Errorf("Download missing = %v", err)
 	}
-	file := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(file, nil, 0600); err != nil {
+}
+
+// Like cp, an upload to a path that is not a directory copies as that path.
+func TestUploadAsNewName(t *testing.T) {
+	c := serve(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "new.txt")
+	for range 2 { // creates the file, then replaces it
+		if err := c.Upload(testContext(t), file, tarBody(t, &tar.Header{Name: "in.txt", Typeflag: tar.TypeReg, Mode: 0600, Size: 2})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree := tarBody(t, &tar.Header{Name: "src", Typeflag: tar.TypeDir, Mode: 0755}, &tar.Header{Name: "src/sub/a", Typeflag: tar.TypeReg, Mode: 0600, Size: 1})
+	if err := c.Upload(testContext(t), filepath.Join(dir, "copy"), tree); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Upload(testContext(t), file, tarBody(t)); err == nil || !strings.Contains(err.Error(), "not a directory") {
-		t.Errorf("Upload to file = %v", err)
+	for name, want := range map[string]string{"new.txt": "xx", "copy/sub/a": "x"} {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(b) != want {
+			t.Errorf("%s = %q, %v; want %q", name, b, err, want)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+		t.Errorf("upload wrote beside the new name: %v, %v", entries, err)
+	}
+
+	one := &tar.Header{Name: "in.txt", Typeflag: tar.TypeReg, Mode: 0600}
+	for _, tc := range []struct {
+		dest string
+		body *bytes.Buffer
+		want string
+	}{
+		{"missing/new.txt", tarBody(t, one), "404 Not Found: " + filepath.Join(dir, "missing") + " is not an existing directory"},
+		{"newdir/", tarBody(t, one), "404 Not Found: " + filepath.Join(dir, "newdir") + "/ is not an existing directory"},
+		{"new.txt/x", tarBody(t, one), "new.txt is not an existing directory"},
+		{"two", tarBody(t, one, &tar.Header{Name: "other.txt", Typeflag: tar.TypeReg}), "only one file or directory can be copied as two"},
+		{"nested", tarBody(t, &tar.Header{Name: "a/b", Typeflag: tar.TypeReg}), "must hold one file or directory"},
+		{"empty", tarBody(t), "400 Bad Request: empty archive"},
+	} {
+		err := c.Upload(testContext(t), dir+"/"+tc.dest, tc.body)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("Upload to %s = %v, want an error with %q", tc.dest, err, tc.want)
+		}
 	}
 }
 
