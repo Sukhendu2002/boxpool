@@ -73,7 +73,7 @@ func TestFiles(t *testing.T) {
 		want         int
 	}{
 		{http.MethodGet, filepath.Join(guest, "missing"), http.StatusNotFound},
-		{http.MethodPut, filepath.Join(guest, "missing"), http.StatusNotFound},
+		{http.MethodPut, filepath.Join(guest, "missing", "file"), http.StatusNotFound},
 		{http.MethodGet, "", http.StatusBadRequest},
 	} {
 		req, _ := http.NewRequest(c.method, filesURL(srv.URL, "web", c.path), strings.NewReader(""))

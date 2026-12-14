@@ -140,8 +140,13 @@ func putFiles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("path is required"))
 		return
 	}
-	// Resolve DEST once; all archive paths below it reject symlink parents.
-	dest, err := filepath.EvalSymlinks(dest)
+	dir, rename, err := uploadTarget(dest)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	// Resolve the directory once; all archive paths below it reject symlink parents.
+	dir, err = filepath.EvalSymlinks(dir)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, os.ErrNotExist) {
@@ -150,20 +155,50 @@ func putFiles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err)
 		return
 	}
-	info, err := os.Stat(dest)
+	var check func(*tar.Header) error
+	top := ""
+	if rename != "" {
+		// The archive holds one file or directory, rooted at its base name: copy it as rename.
+		check = func(h *tar.Header) error {
+			name := path.Clean(h.Name)
+			if top == "" {
+				if name == "." || name == ".." || strings.Contains(name, "/") {
+					return fmt.Errorf("cannot copy as %s: the archive must hold one file or directory", rename)
+				}
+				top = name
+			}
+			if name != top && !strings.HasPrefix(name, top+"/") {
+				return fmt.Errorf("not in %s: only one file or directory can be copied as %s", top, rename)
+			}
+			h.Name = rename + name[len(top):]
+			return nil
+		}
+	}
+	err = ExtractTar(r.Body, dir, check)
+	if err == nil && rename != "" && top == "" {
+		err = errors.New("empty archive")
+	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	if !info.IsDir() {
-		writeError(w, http.StatusBadRequest, errors.New("destination is not a directory"))
-		return
-	}
-	if err := ExtractTar(r.Body, dest, nil); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// uploadTarget returns where PUT /v1/files extracts, as cp does: into dest
+// if it is a directory, else into its parent directory under dest's base
+// name, which rename is then set to.
+func uploadTarget(dest string) (dir, rename string, err error) {
+	if info, err := os.Stat(dest); err == nil && info.IsDir() {
+		return dest, "", nil
+	}
+	dir, rename = filepath.Dir(dest), filepath.Base(dest)
+	if strings.HasSuffix(dest, "/") || rename == "." || rename == ".." {
+		dir = dest // names a directory that does not exist
+	} else if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return dir, rename, nil
+	}
+	return "", "", fmt.Errorf("%s is not an existing directory", dir)
 }
 
 // ExtractTar extracts a tar into the existing directory dest, as PUT

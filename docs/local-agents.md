@@ -83,8 +83,8 @@ model login does not grant Git or registry access to the guest. Do not transfer
 your home directory or model authentication to solve that problem.
 
 Alternatively, explicitly copy selected source files from the host with
-`boxpool cp`. The guest destination must already be a directory, and a copy
-can overwrite same-named files. Avoid broad home/project copies containing
+`boxpool cp`. The guest destination's parent must already be a directory, and
+a copy can overwrite same-named files. Avoid broad home/project copies containing
 credentials, `.env` files, dependency caches or unrelated uncommitted work.
 There is no automatic synchronization in either direction.
 
