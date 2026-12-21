@@ -90,6 +90,9 @@ if [ "$3" = 1 ]; then
     printf '%s\n' "$2" > /etc/machine-id
     if [ -e /var/lib/dbus/machine-id ]; then printf '%s\n' "$2" > /var/lib/dbus/machine-id; fi
     printf '127.0.0.1 localhost\n127.0.1.1 %s\n::1 localhost ip6-localhost ip6-loopback\n' "$1" > /etc/hosts
+elif [ "$4" = 0 ] && host=$(head -n 1 /etc/hostname) && [ -n "$host" ]; then
+    # The image's init sets no hostname, so a cold boot keeps the kernel's, such as its IP address.
+    printf '%s\n' "$host" > /proc/sys/kernel/hostname
 fi
 if [ -n "$7" ]; then
     perl -MSocket -e '
