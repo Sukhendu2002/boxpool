@@ -14,7 +14,9 @@ and RAM for its own workspaces. Guests are Linux even on Mac hosts.
 
 The worker must reach the head on **TCP 7443**. Replicas also need to accept
 connections from pool peers on that port. Allow it between the two hosts
-in their firewalls. For a LAN setup, use the head's LAN IP reachable from
+in their firewalls. The head opens the port when you create a join token
+below, and keeps it open across restarts once a worker has joined; a
+machine that never pools keeps it closed. For a LAN setup, use the head's LAN IP reachable from
 the worker. The commands below use `192.168.1.10`; replace it with yours.
 
 ## Create a join token

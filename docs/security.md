@@ -27,9 +27,10 @@ access-token hashes, while `login` stores a usable token in the current
 user's private `login.json`. Use `token ls` and `token revoke <id>` locally
 on the head to manage access. Expose tokens cannot run sandbox commands.
 
-Pool TLS listens on TCP 7443 on all interfaces. Use a trusted LAN or
-system Tailscale/Headscale routing and restrict access to pool peers and
-clients. Tailnet membership alone does not grant Boxpool API access;
+Pool TLS listens on TCP 7443 on all interfaces once pooling or remote
+access is in use; a fresh single machine does not open it. Use a trusted
+LAN or system Tailscale/Headscale routing and restrict access to pool
+peers and clients. Tailnet membership alone does not grant Boxpool API access;
 Boxpool still checks tokens or node certificates. A node certificate
 cannot currently be revoked, and a former replica retains the CA key:
 remove trust by rebuilding the pool with fresh credentials, not just by
@@ -285,8 +286,13 @@ on macOS 14 or 15 themselves), which is why older macOS gets no network.
 
 A daemon that has not joined another pool is a head: it keeps a CA
 (`ca.pem`, `ca-key.pem`, mode 0600) in its state directory and serves the
-pool API over TLS 1.3 on TCP port 7443, on every interface. If the port is
-taken, the daemon logs a warning and runs without it.
+pool API over TLS 1.3 on TCP port 7443, on every interface. It opens the
+port only when it needs it: when it issues a join token or a `cli` or `api`
+access token, or at startup when it already has a node, a replica of the
+pool's state, or such a token that has not expired. A head that never
+pools, and whose only tokens are for `expose`, keeps the port closed. If
+the port is taken, the daemon logs a warning and runs without it, and
+`token create` fails with the listen error.
 
 - `POST /v1/nodes` is the only endpoint open without a client
   certificate. It needs an unused, unexpired join token

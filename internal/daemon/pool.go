@@ -329,6 +329,44 @@ func (s *server) servePool() error {
 	return nil
 }
 
+// poolInUse reports whether this machine's stored state needs the pool
+// port: it keeps a replica, has nodes, or has an unexpired join token or
+// cli or api access token. Expose tokens open exposed URLs, not this port.
+func (s *server) poolInUse(ctx context.Context) (bool, error) {
+	if s.raft.Load() != nil {
+		return true, nil
+	}
+	state, err := s.st.PoolState(ctx)
+	if err != nil || len(state.Nodes) > 0 {
+		return err == nil, err
+	}
+	now := time.Now()
+	for _, t := range state.Tokens {
+		if now.Before(t.ExpiresAt) {
+			return true, nil
+		}
+	}
+	tokens, err := s.st.ListAccessTokens(ctx)
+	for _, t := range tokens {
+		if t.Scope != "expose" && (t.ExpiresAt.IsZero() || now.Before(t.ExpiresAt)) {
+			return true, nil
+		}
+	}
+	return false, err
+}
+
+// openPool serves the pool port, once Run serves this daemon, for a new
+// token that needs it. The caller must hold poolMu.
+func (s *server) openPool() error {
+	if !s.poolOnDemand {
+		return nil
+	}
+	if err := s.servePool(); err != nil {
+		return fmt.Errorf("serve the pool port %s: %w", s.poolAddr, err)
+	}
+	return nil
+}
+
 // loadPoolTLS sets the pool port's TLS from the head CA, creating it if
 // there is none. A node that becomes a replica serves the pool's CA from
 // then on.
