@@ -270,10 +270,13 @@ Copies a file or directory between this machine and a sandbox. Exactly one
 of SRC and DST is <sandbox>:<absolute path>; the other is a path here.
 Modes, modification times and symlinks are kept, owners are not.
 
-  boxpool cp ./dir box:/tmp/      copies ./dir to /tmp/dir in box, which
-                                  must be an existing directory
+  boxpool cp ./dir box:/tmp/      copies ./dir to /tmp/dir in box
+  boxpool cp ./dir box:/tmp/new   copies it to /tmp/new/dir if /tmp/new is
+                                  a directory, else to /tmp/new
   boxpool cp box:/tmp/dir ./out   copies it to ./out/dir if ./out is a
                                   directory, else to ./out
+
+The parent of a new destination must be an existing directory.
 ```
 
 ## skills

@@ -288,8 +288,14 @@ func TestExecAndCp(t *testing.T) {
 		if code, _, errOut := cli(t, dir, "", "cp", "box:"+guest+"/missing", out); code != 1 || !strings.Contains(errOut, "no such file or directory") {
 			t.Errorf("cp of a missing file = %d %q", code, errOut)
 		}
-		if code, _, errOut := cli(t, dir, "", "cp", src, "box:"+guest+"/missing/"); code != 1 || !strings.Contains(errOut, "no such file or directory") {
+		if code, _, errOut := cli(t, dir, "", "cp", src, "box:"+guest+"/missing/"); code != 1 || !strings.Contains(errOut, guest+"/missing/ is not an existing directory") {
 			t.Errorf("cp into a missing directory = %d %q", code, errOut)
+		}
+		if code, _, errOut := cli(t, dir, "", "cp", filepath.Join(src, "a.txt"), "box:"+guest+"/new.txt"); code != 0 {
+			t.Errorf("cp to a new name = %d %q", code, errOut)
+		}
+		if b, err := os.ReadFile(filepath.Join(guest, "new.txt")); err != nil || string(b) != "hello\n" {
+			t.Errorf("new.txt = %q, %v", b, err)
 		}
 	})
 }

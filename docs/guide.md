@@ -33,8 +33,10 @@ and `-i` forwards stdin. Its exit status is the guest command's status;
 125 indicates a CLI/connection failure (or a guest command that itself
 returned 125), and a signal produces 128 + signal number.
 
-Exactly one `cp` argument must be `sandbox:/absolute/path`. The destination
-directory inside the guest must exist. Modes, times and symlinks are kept,
+Exactly one `cp` argument must be `sandbox:/absolute/path`. As with `cp`, a
+copy goes into the destination if it is a directory, else it is copied as
+the destination, whose parent directory must exist (sandboxes from images
+up to `v0.1.2-image.3` need an existing destination directory). Modes, times and symlinks are kept,
 not ownership. Copies to a Linux host through sudo are root-owned.
 Copies out reject traversal, hard links, devices and writes through
 symlinks; see the [security notes](security.md).
