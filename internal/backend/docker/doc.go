@@ -67,7 +67,8 @@
 //     gVisor are out of scope; Docker Desktop's VM cannot connect a
 //     bind-mounted unix socket to the host.
 //   - A root daemon, ip and nft are required. Per-network nftables tables
-//     deny host services before DNAT, IPv6, spoofing and forwarding except
+//     deny host services before DNAT, IPv6, spoofing, link-local cloud
+//     metadata (port 53 excepted, for cloud DNS) and forwarding except
 //     through the outbound interface; replies to host-initiated flows work.
 //     New restores rules before adoption; Start restores them even for running
 //     containers. Failed restoration stops owned running containers. Remove
