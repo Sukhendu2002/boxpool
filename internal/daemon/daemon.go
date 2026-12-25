@@ -228,55 +228,93 @@ func newServer(info Info, st *store.Store, d Driver) *server {
 
 func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/audit", s.listAudit)
-	mux.HandleFunc("POST /v1/login", s.audit("login", s.login))
-	mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]bool{"ok": true})
-	})
-	mux.HandleFunc("GET /v1/info", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, s.info)
-	})
-	// A head runs a sandbox it does not have on the node that has it.
-	mux.HandleFunc("POST /v1/sandboxes", s.audit("sandbox.create", s.place(s.backendOnly(s.create))))
-	mux.HandleFunc("GET /v1/sandboxes", s.list)
-	mux.HandleFunc("GET /v1/sandboxes/{name}", s.route(s.backendOnly(s.get)))
-	mux.HandleFunc("GET /v1/sandboxes/{name}/logs", s.logSession(s.route(s.backendOnly(s.sandboxLogs))))
-	mux.HandleFunc("GET /v1/logs", s.logSession(s.daemonLogs))
-	mux.HandleFunc("POST /v1/sandboxes/{name}/start", s.route(s.backendOnly(s.start)))
-	mux.HandleFunc("POST /v1/sandboxes/{name}/stop", s.route(s.backendOnly(s.stop)))
-	mux.HandleFunc("POST /v1/sandboxes/{name}/pause", s.route(s.backendOnly(s.pause)))
-	mux.HandleFunc("POST /v1/sandboxes/{name}/resume", s.route(s.backendOnly(s.resume)))
-	mux.HandleFunc("DELETE /v1/sandboxes/{name}", s.audit("sandbox.rm", s.route(s.backendOnly(s.remove))))
-	mux.HandleFunc("POST /v1/sandboxes/{name}/snapshot", s.route(s.backendOnly(s.snapshot)))
-	mux.HandleFunc("GET /v1/snapshots", s.backendOnly(s.listSnapshots))
-	mux.HandleFunc("DELETE /v1/snapshots/{name}", s.backendOnly(s.removeSnapshot))
-	mux.HandleFunc("POST /v1/sandboxes/{name}/desktop", s.route(s.backendOnly(s.desktop)))
-	mux.HandleFunc("GET /v1/sandboxes/{name}/desktop", s.route(s.backendOnly(s.desktop)))
-	mux.HandleFunc("/v1/sandboxes/{name}/desktop/{path...}", s.route(s.backendOnly(s.desktop)))
-	mux.HandleFunc("GET /v1/sandboxes/{name}/exec", s.audit("sandbox.exec", s.route(s.backendOnly(s.exec))))
-	mux.HandleFunc("/v1/ports/{name}/{port}/{path...}", s.route(s.backendOnly(s.ports)))
-	mux.HandleFunc("POST /v1/exposes", s.audit("sandbox.expose", s.createExpose))
-	mux.HandleFunc("GET /v1/exposes", s.listExposes)
-	mux.HandleFunc("GET /v1/exposes/check", s.checkExpose)
-	mux.HandleFunc("DELETE /v1/exposes/{sandbox}/{port}", s.audit("sandbox.unexpose", s.removeExpose))
-	mux.HandleFunc("GET /v1/sandboxes/{name}/files", s.route(s.backendOnly(s.files)))
-	mux.HandleFunc("PUT /v1/sandboxes/{name}/files", s.route(s.backendOnly(s.files)))
-	mux.HandleFunc("POST /v1/tokens", s.audit("token.create", s.createToken))
-	mux.HandleFunc("DELETE /v1/tokens/{hash}", s.audit("token.revoke", s.revokeToken))
-	mux.HandleFunc("POST /v1/access-tokens", s.audit("token.create", s.createAccessToken))
-	mux.HandleFunc("GET /v1/access-tokens", s.listAccessTokens)
-	mux.HandleFunc("DELETE /v1/access-tokens/{id}", s.audit("token.revoke", s.revokeAccessToken))
-	mux.HandleFunc("GET /v1/nodes", s.listNodes)
-	mux.HandleFunc("POST /v1/pool/join", s.joinPool)
-	mux.HandleFunc("POST /v1/pool/promote", s.promote)
-	mux.HandleFunc("POST /v1/pool/replica", s.becomeReplica)
-	mux.HandleFunc("PUT /v1/labels", s.setLabels)
+	for pattern, h := range s.routes() {
+		mux.HandleFunc(pattern, h)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if (r.Method == http.MethodPost || r.Method == http.MethodDelete) && strings.HasPrefix(r.URL.Path, "/v1/sandboxes") {
 			defer s.refreshSleep(context.WithoutCancel(r.Context()))
 		}
+		if _, pattern := mux.Handler(r); pattern == "" {
+			w = &muxError{ResponseWriter: w, r: r}
+		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// muxError puts the router's own 404 and 405 answers, which are plain
+// text, in the API's error format.
+type muxError struct {
+	http.ResponseWriter
+	r       *http.Request
+	written bool
+}
+
+func (w *muxError) WriteHeader(code int) {
+	if code != http.StatusNotFound && code != http.StatusMethodNotAllowed {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+	w.written = true
+	writeError(w.ResponseWriter, code, fmt.Errorf("%s %s: %s", w.r.Method, w.r.URL.Path, strings.ToLower(http.StatusText(code))))
+}
+
+func (w *muxError) Write(b []byte) (int, error) {
+	if w.written {
+		return len(b), nil // the router's plain-text body
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// routes maps the API's patterns to their handlers; api/openapi.yaml
+// documents every one (TestOpenAPIMatchesRoutes).
+func (s *server) routes() map[string]http.HandlerFunc {
+	return map[string]http.HandlerFunc{
+		"GET /v1/audit":  s.listAudit,
+		"POST /v1/login": s.audit("login", s.login),
+		"GET /v1/health": func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]bool{"ok": true})
+		},
+		"GET /v1/info": func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, s.info)
+		},
+		// A head runs a sandbox it does not have on the node that has it.
+		"POST /v1/sandboxes":                     s.audit("sandbox.create", s.place(s.backendOnly(s.create))),
+		"GET /v1/sandboxes":                      s.list,
+		"GET /v1/events":                         s.events,
+		"GET /v1/sandboxes/{name}":               s.route(s.backendOnly(s.get)),
+		"GET /v1/sandboxes/{name}/logs":          s.logSession(s.route(s.backendOnly(s.sandboxLogs))),
+		"GET /v1/logs":                           s.logSession(s.daemonLogs),
+		"POST /v1/sandboxes/{name}/start":        s.route(s.backendOnly(s.start)),
+		"POST /v1/sandboxes/{name}/stop":         s.route(s.backendOnly(s.stop)),
+		"POST /v1/sandboxes/{name}/pause":        s.route(s.backendOnly(s.pause)),
+		"POST /v1/sandboxes/{name}/resume":       s.route(s.backendOnly(s.resume)),
+		"DELETE /v1/sandboxes/{name}":            s.audit("sandbox.rm", s.route(s.backendOnly(s.remove))),
+		"POST /v1/sandboxes/{name}/snapshot":     s.route(s.backendOnly(s.snapshot)),
+		"GET /v1/snapshots":                      s.backendOnly(s.listSnapshots),
+		"DELETE /v1/snapshots/{name}":            s.backendOnly(s.removeSnapshot),
+		"POST /v1/sandboxes/{name}/desktop":      s.route(s.backendOnly(s.desktop)),
+		"GET /v1/sandboxes/{name}/desktop":       s.route(s.backendOnly(s.desktop)),
+		"/v1/sandboxes/{name}/desktop/{path...}": s.route(s.backendOnly(s.desktop)),
+		"GET /v1/sandboxes/{name}/exec":          s.audit("sandbox.exec", s.route(s.backendOnly(s.exec))),
+		"/v1/ports/{name}/{port}/{path...}":      s.route(s.backendOnly(s.ports)),
+		"POST /v1/exposes":                       s.audit("sandbox.expose", s.createExpose),
+		"GET /v1/exposes":                        s.listExposes,
+		"GET /v1/exposes/check":                  s.checkExpose,
+		"DELETE /v1/exposes/{sandbox}/{port}":    s.audit("sandbox.unexpose", s.removeExpose),
+		"GET /v1/sandboxes/{name}/files":         s.route(s.backendOnly(s.files)),
+		"PUT /v1/sandboxes/{name}/files":         s.route(s.backendOnly(s.files)),
+		"POST /v1/tokens":                        s.audit("token.create", s.createToken),
+		"DELETE /v1/tokens/{hash}":               s.audit("token.revoke", s.revokeToken),
+		"POST /v1/access-tokens":                 s.audit("token.create", s.createAccessToken),
+		"GET /v1/access-tokens":                  s.listAccessTokens,
+		"DELETE /v1/access-tokens/{id}":          s.audit("token.revoke", s.revokeAccessToken),
+		"GET /v1/nodes":                          s.listNodes,
+		"POST /v1/pool/join":                     s.joinPool,
+		"POST /v1/pool/promote":                  s.promote,
+		"POST /v1/pool/replica":                  s.becomeReplica,
+		"PUT /v1/labels":                         s.setLabels,
+	}
 }
 
 // createToken issues a single-use join token naming this node as the head,
@@ -343,10 +381,13 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// errNoBackend is why a node without a usable sandbox backend answers 503.
+var errNoBackend = errors.New("this node has no usable sandbox backend: run boxpool doctor")
+
 func (s *server) backendOnly(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.d == nil {
-			writeError(w, http.StatusServiceUnavailable, errors.New("this node has no usable sandbox backend: run boxpool doctor"))
+			writeError(w, http.StatusServiceUnavailable, errNoBackend)
 			return
 		}
 		h(w, r)
@@ -476,29 +517,35 @@ func (s *server) get(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, list[0])
 }
 
-// list returns every sandbox in the store, oldest first, so a restarted
-// daemon still reports the sandboxes an earlier one created. A head then
-// lists its nodes' sandboxes as they last reported them, unreachable while
-// their node is.
 func (s *server) list(w http.ResponseWriter, r *http.Request) {
-	members, err := s.members(r.Context())
+	list, err := s.sandboxes(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
+		writeError(w, listStatus(err), err)
 		return
+	}
+	writeJSON(w, list)
+}
+
+// sandboxes returns every sandbox in the store, oldest first, so a
+// restarted daemon still reports the sandboxes an earlier one created. A
+// head then lists its nodes' sandboxes as they last reported them,
+// unreachable while their node is.
+func (s *server) sandboxes(ctx context.Context) ([]Sandbox, error) {
+	members, err := s.members(ctx)
+	if err != nil {
+		return nil, err
 	}
 	list := []Sandbox{}
 	if s.d != nil {
-		records, err := s.st.List(r.Context())
+		records, err := s.st.List(ctx)
 		if err == nil {
-			list, err = s.live(r.Context(), records)
+			list, err = s.live(ctx, records)
 		}
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
+			return nil, err
 		}
 	} else if len(members) == 0 {
-		s.backendOnly(nil)(w, r)
-		return
+		return nil, errNoBackend
 	}
 	for _, m := range members {
 		for _, sb := range m.Sandboxes {
@@ -509,7 +556,15 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 			list = append(list, sb)
 		}
 	}
-	writeJSON(w, list)
+	return list, nil
+}
+
+// listStatus is the status of an error from sandboxes.
+func listStatus(err error) int {
+	if errors.Is(err, errNoBackend) {
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusInternalServerError
 }
 
 // live returns records as the API reports them, with the driver's live

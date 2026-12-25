@@ -37,6 +37,7 @@ func TestAllowed(t *testing.T) {
 		{cli, "GET", "/v1/sandboxes/web/exec", "", true},
 		{cli, "DELETE", "/v1/snapshots/s", "", true},
 		{cli, "GET", "/v1/nodes", "", true},
+		{api, "GET", "/v1/events", "", true},
 		{cli, "POST", "/v1/nodes", "", false},
 		{cli, "GET", "/v1/logs", "", false},
 		{cli, "POST", "/v1/tokens", "", false},
@@ -65,6 +66,7 @@ func TestAllowed(t *testing.T) {
 		{web, "GET", "/v1/sandboxes/we%62", "", true},
 		{web, "GET", "/v1/snapshots", "", false},
 		{web, "GET", "/v1/nodes", "", false},
+		{web, "GET", "/v1/events", "", false}, // every sandbox's changes
 
 		{expose, "GET", "/v1/health", "", false},
 		{expose, "GET", "/v1/sandboxes", "", false},

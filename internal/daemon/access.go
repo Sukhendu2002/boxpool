@@ -204,9 +204,10 @@ func writeTokenError(w http.ResponseWriter, err error) {
 }
 
 // allowed returns nil if tok may make the request r on the local API, and
-// otherwise why not. cli and api tokens reach sandboxes, snapshots and the
-// node list, but not tokens, the pool or labels; one with a sandbox reaches
-// only that sandbox. expose tokens reach nothing here.
+// otherwise why not. cli and api tokens reach sandboxes, snapshots, the
+// node list and the events stream, but not tokens, the pool or labels; one
+// with a sandbox reaches only that sandbox. expose tokens reach nothing
+// here.
 func allowed(tok store.AccessToken, r *http.Request) error {
 	if tok.Scope == "expose" {
 		return errors.New("an expose token only opens exposed URLs")
@@ -219,7 +220,7 @@ func allowed(tok store.AccessToken, r *http.Request) error {
 		return nil
 	}
 	if tok.Sandbox == "" {
-		if parts[0] == "sandboxes" || parts[0] == "snapshots" || r.Method == http.MethodGet && len(parts) == 1 && parts[0] == "nodes" {
+		if parts[0] == "sandboxes" || parts[0] == "snapshots" || r.Method == http.MethodGet && len(parts) == 1 && (parts[0] == "nodes" || parts[0] == "events") {
 			return nil
 		}
 		return fmt.Errorf("a %s token cannot %s %s", tok.Scope, r.Method, r.URL.Path)

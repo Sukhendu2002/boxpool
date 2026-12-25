@@ -53,6 +53,7 @@ go build -o bin/boxpool ./cmd/boxpool
 | [cmd/boxpool-agent/](cmd/boxpool-agent/) | Guest agent entry point |
 | [internal/client/](internal/client/) | Client used by the CLI to reach the daemon |
 | [internal/daemon/](internal/daemon/) | Sandbox lifecycle, pool coordination, auth and HTTP routes |
+| [api/](api/) | OpenAPI spec of the HTTP API; a unit test checks it against the routes |
 | [internal/backend/](internal/backend/) | Shared guest setup and Firecracker, VZ and Docker drivers |
 | [internal/agent/](internal/agent/) | Guest exec/file protocol and browser desktop assets |
 | [internal/store/](internal/store/) | Persistent state and migrations |

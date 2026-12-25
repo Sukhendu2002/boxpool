@@ -8,6 +8,8 @@
 - [Add another machine](pool.md): join a worker and choose where work runs.
 - [User guide](guide.md): files, resources, persistence, placement and clients.
 - [Command reference](commands.md): generated from this checkout's CLI help.
+- [HTTP API](../api/openapi.yaml): the OpenAPI spec of the API the CLI uses,
+  for scripts, agents and SDKs.
 - [Local agents](local-agents.md): keep your harness on the laptop and project
   work in a sandbox.
 - [App previews](expose.md) and [desktop takeover](desktop.md).
